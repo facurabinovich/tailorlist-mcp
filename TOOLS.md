@@ -41,7 +41,7 @@ dashboards, data tools for everything else).
 | `fill_years()` | (new, from the backlog) each song's original release year from MusicBrainz, so compilations and reissues stop skewing years and decades; background, ~1.6 s per song, cached | ✅ |
 | `set_year(track, year, source?, artist?)` | (new, from the backlog) a manual year that wins over MusicBrainz and the album year, stored with its source; per song, or per recording for live, demo and acoustic takes. `year=None` removes it | ✅ |
 | `set_genre(artist, genres, source?)` | (new) manual genres for an artist; they win over Spotify's and MusicBrainz's. An empty list removes them | ✅ |
-| `fetch_audio_features(playlists?)` | Enrich page: ReccoBeats with progress, retry of failed tracks, cancel, coverage stats | 4 |
+| `fetch_audio_features(retry_missing?)` | Enrich page: audio features from ReccoBeats, 40 track IDs per request, with progress, coverage per playlist, failed batches retried on the next run; tracks ReccoBeats lacks are asked again after 30 days (or now with `retry_missing`). No `playlists` argument and no cancel: the whole cache takes about 2 minutes (measured 2026-11-16), so neither earns its place | ✅ |
 | `load_demo()` | (new) a synthetic collection (9 playlists, 507 tracks of invented artists) with duplicates, versions, compilations, missing genres, replaced tracks and orphans planted; never mixes with real playlists, write tools refuse it, dashboards show a "Demo data" badge | ✅ |
 
 ### Dashboards (fixed views)
@@ -160,5 +160,5 @@ Mode (Alt7: 5, JC: 19).
      `organize_progress` / `reset_progress`.
 3. ✅ Write: `create_playlist`, `write_draft`, `add_tracks`, `remove_tracks`, `replace_versions`,
    `undo_last_write`, `confirm_write`, `export_tracks` (plan in [PLAN.md](PLAN.md)).
-4. Audio: `fetch_audio_features`, KMeans mode, audio metrics in the data tools and dashboards.
+4. Audio: `fetch_audio_features` ✅, KMeans mode, audio metrics in the data tools and dashboards.
 5. Launch.

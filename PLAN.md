@@ -44,6 +44,16 @@ returned no track list. It can't read a playlist or create one from exact tracks
 | Add exact tracks in order | `POST playlists/{id}/items`, 10/10 in order |
 | Remove a track | `DELETE playlists/{id}/items` with body `{"items": [{"uri": ...}]}` |
 
+### ReccoBeats audio features (measured 2026-11-16, real API, no key)
+
+`GET https://api.reccobeats.com/v1/audio-features?ids=<id>,<id>,...` takes Spotify track IDs
+directly, up to 40 per call (45 gives a 400). The answer is `{"content": [...]}` with the nine
+features plus `key` and `mode`, the ReccoBeats `id`, the `isrc` and an `href` ending in the Spotify
+track ID. IDs it doesn't know are left out (3 asked, 1 returned, status 200): rows are matched back
+by the ID in `href`. No rate numbers are published: 429 with `Retry-After`. A library of 2,923 tracks
+is 74 calls (the old two-calls-per-track client would need 5,846), under two minutes at one per
+second.
+
 ### MusicBrainz genres
 
 12 of 12 artists that Spotify left empty got good genres (Gorillaz, Milky Chance, Gotye,
@@ -79,7 +89,7 @@ Estimate for 5,000 tracks: about 900 lookups, ~15 minutes the first time.
    real two-group `write_draft` ran (draft d1 from 🇪🇸7, 3 replaced versions written as current, one
    duplicate dropped first): "En español · 2000s" (13 tracks) and "En español · 2010s" (9) created in
    2.5 s, order checked against Spotify, 22 tracks marked done.
-4. **Audio features.** ReccoBeats, Audio DNA.
+4. **Audio features.** ReccoBeats, Audio DNA. (`fetch_audio_features` built 2026-12-07: batch client, background job, table `audio_features`, demo features.)
 5. **Launch.** README with the Spotify app walkthrough, `uvx` install, Claude Desktop
    extension if feasible, 2-minute demo video, post. README states the Spotify AI-clause
    risk.

@@ -37,6 +37,12 @@ TERMS: dict[str, tuple[tuple[str, ...], str]] = {
         "album's release date. Live, demo and acoustic takes always keep their album year (they are other "
         "recordings). find_tracks shows \"Album year\" when the two differ; sort=\"year_gap\" lists those tracks. "
         "Decades, median era and listening age all use this year."),
+    "audio features": (("audio", "sound", "energy", "mood", "tempo", "reccobeats"),
+        "Audio features: numbers that describe how a track sounds (energy, valence or mood, danceability, "
+        "acousticness, tempo and more). Spotify no longer shares them, so Tailorlist gets them from ReccoBeats "
+        "(free, no account; fetch_audio_features sends the track IDs there, in the background, about 2 minutes "
+        "per 3,000 tracks). Not every track is in ReccoBeats: the coverage is reported after each run, and "
+        "tracks without features are left out of any sound-based analysis."),
     "top decade": (("median era", "era", "listening span", "span"),
         "Top decade: the decade with the most unique tracks. Median era: the median release year of unique "
         "tracks. Listening span: newest minus oldest release year."),

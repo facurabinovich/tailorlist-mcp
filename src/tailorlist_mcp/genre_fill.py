@@ -55,6 +55,7 @@ class BackgroundFill:
     RETRY_AFTER = RETRY_AFTER
     SECONDS_PER_ITEM = 2.5
     WHAT = "items"
+    ERRORS: tuple[type[Exception], ...] = (musicbrainz.MusicBrainzError,)   # "the source couldn't answer"
 
     def __init__(
         self,
@@ -81,10 +82,14 @@ class BackgroundFill:
     def _candidates(self, conn: sqlite3.Connection, now: int) -> list:
         raise NotImplementedError
 
-    def _process(self, client, conn: sqlite3.Connection, row, now: int) -> bool:
-        """Look one row up and save the result. True when something was found. Raises MusicBrainzError
-        when MusicBrainz couldn't answer (the row then stays pending)."""
+    def _process(self, client, conn: sqlite3.Connection, row, now: int) -> bool | int:
+        """Look one row up and save the result. True (or how many items) when something was found. Raises
+        one of ERRORS when the source couldn't answer (the row then stays pending)."""
         raise NotImplementedError
+
+    def _weight(self, row) -> int:
+        """How many items a row stands for (a batch of tracks counts as all of them)."""
+        return 1
 
     # ---------------------------------------------------------------- public
 
@@ -141,7 +146,7 @@ class BackgroundFill:
                     break
                 try:
                     found = self._process(client, conn, row, int(self._clock()))
-                except musicbrainz.MusicBrainzError as exc:   # not saved: the row stays pending
+                except self.ERRORS as exc:   # not saved: the row stays pending
                     failures += 1
                     last_failure = str(exc)
                     if failures >= _MAX_FAILURES:
@@ -149,8 +154,8 @@ class BackgroundFill:
                         break
                     continue
                 failures = 0
-                self.processed += 1
-                self.hits += 1 if found else 0
+                self.processed += self._weight(row)
+                self.hits += int(found)
                 store.job_heartbeat(conn, self.JOB, self._owner, int(self._clock()))
         except Exception as exc:  # never let the thread die silently
             error = f"{type(exc).__name__}: {exc}"

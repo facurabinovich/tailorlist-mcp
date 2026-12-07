@@ -30,6 +30,7 @@ MENU: list[tuple[str, list[tuple[str, tuple[str, ...]]]]] = [
         ("What any number or term means", ("explain",)),
         ("A guided tour of your collection in charts", ("tour",)),
         ("Fun facts about your library", ("fun_facts",)),
+        ("Get the sound of your tracks (energy, mood, tempo) from ReccoBeats", ("fetch_audio_features",)),
     ]),
     ("Clean it up", [
         ("Health check: everything that is off, in one report", ("library_health",)),
@@ -115,6 +116,12 @@ def _years(conn, recs):
         return f"{_n(count, 'song is', 'songs are')} not dated by original release yet: fill_years fixes compilation years."
 
 
+def _audio(conn, recs):
+    count = health.audio_not_fetched(conn)[0]
+    if count:
+        return f"{_n(count, 'track has', 'tracks have')} no audio features yet: fetch_audio_features gets them from ReccoBeats."
+
+
 def _liked_not_loaded(conn, recs):
     if not conn.execute("SELECT 1 FROM playlists WHERE id = ?", (store.LIKED_ID,)).fetchone():
         return "Liked Songs are not loaded: load_playlists can load them, then find_orphans can show the ones in no playlist."
@@ -141,7 +148,7 @@ def _organized(conn, recs):
 
 #: Highest priority first. Append a function here to add a suggestion.
 CHECKS: list[Callable[[sqlite3.Connection, list[dict]], str | None]] = [
-    _duplicates_inside, _replaced, _near_identical, _orphans, _genres, _years, _doubtful_years,
+    _duplicates_inside, _replaced, _near_identical, _orphans, _genres, _years, _audio, _doubtful_years,
     _liked_not_loaded, _organized,
 ]
 

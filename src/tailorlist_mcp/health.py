@@ -11,7 +11,7 @@ import time
 
 import pandas as pd
 
-from tailorlist_mcp import dashboard, genre_fill, store, years
+from tailorlist_mcp import audio_fill, dashboard, genre_fill, store, years
 from tailorlist_mcp.analysis import comparison, duplicates
 from tailorlist_mcp.queries import QueryError, shared_pairs
 
@@ -91,6 +91,11 @@ def years_not_dated(conn: sqlite3.Connection) -> tuple[int, list[str]]:
     return years.FILL._counts(conn, int(time.time()))["pending"], []
 
 
+def audio_not_fetched(conn: sqlite3.Connection) -> tuple[int, list[str]]:
+    """Library-wide, the pending count fetch_audio_features works from."""
+    return store.audio_counts(conn, int(time.time()), audio_fill.RETRY_AFTER)["pending"], []
+
+
 def doubtful_years(recs: list[dict]) -> tuple[int, list[str]]:
     """Tracks whose year is doubtful (years.doubtful_reason): compilation albums still at the album's
     year, and years MusicBrainz only found by ISRC."""
@@ -159,6 +164,8 @@ def library_health(conn: sqlite3.Connection, playlists: list[str] | None = None)
         ("artists with no genres found", f"Artists without genres, looked up and nothing found{wide}",
          genres_not_found(conn), ""),
         ("songs undated by original release", f"Songs not dated by original release yet{wide}", years_not_dated(conn), "fill_years"),
+        ("tracks without audio features", f"Audio features not fetched{wide}", audio_not_fetched(conn),
+         "fetch_audio_features"),
         ("doubtful years", "Doubtful years (heuristic: the album title looks like a compilation and the song still has "
          "the album's year, or MusicBrainz only found the year by ISRC)", doubtful_years(recs),
          'find_tracks(filters={"doubtful_year": true}), then check them on the web and fix with set_year'),

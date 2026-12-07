@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS original_years (      -- earliest release of a song (
     note       TEXT,                            -- manual rows: free text, where the correction came from
     PRIMARY KEY (artist, song)
 );
+CREATE TABLE IF NOT EXISTS audio_features (     -- Phase 4: ReccoBeats, one row per track asked about
+    track_id         TEXT PRIMARY KEY,
+    status           TEXT NOT NULL,             -- 'ok' or 'missing' (ReccoBeats doesn't have it)
+    checked_at       INTEGER NOT NULL,
+    via              TEXT,                      -- 'id' (the saved ID) or 'current' (the version Spotify plays now)
+    energy REAL, acousticness REAL, valence REAL, danceability REAL, speechiness REAL,
+    instrumentalness REAL, liveness REAL, loudness REAL, tempo REAL,
+    key INTEGER, mode INTEGER
+);
 CREATE TABLE IF NOT EXISTS pending_writes (      -- Phase 3: previewed plans waiting for confirm_write (single-use codes)
     code       TEXT PRIMARY KEY,
     created_at INTEGER NOT NULL,
@@ -343,6 +352,53 @@ def mb_counts(conn: sqlite3.Connection, now: int, retry_after: int) -> dict:
     return {k: int(row[k]) for k in ("total", "checked", "found", "pending")}
 
 
+# ---------------------------------------------------------------- ReccoBeats audio features
+
+AUDIO_COLUMNS = ("energy", "acousticness", "valence", "danceability", "speechiness",
+                 "instrumentalness", "liveness", "loudness", "tempo", "key", "mode")
+
+_AUDIO_PENDING = "(af.track_id IS NULL OR (af.status = 'missing' AND af.checked_at < ?))"
+
+
+def audio_candidates(conn: sqlite3.Connection, now: int, retry_after: int) -> list[sqlite3.Row]:
+    """Tracks still to ask ReccoBeats about: no row yet, or 'missing' for longer than retry_after.
+
+    Columns id and current_id (the version Spotify plays now, if the relink check found one).
+    The tracks held by the most playlists come first."""
+    return conn.execute(
+        "SELECT t.id, t.current_id FROM tracks t LEFT JOIN audio_features af ON af.track_id = t.id "
+        f"WHERE {_AUDIO_PENDING} "
+        "ORDER BY (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.track_id = t.id) DESC, t.id",
+        (now - retry_after,),
+    ).fetchall()
+
+
+def save_audio(conn: sqlite3.Connection, rows: list[dict], now: int) -> None:
+    """Store ReccoBeats' answer. rows: {"track_id", "status": 'ok'|'missing', "via"?, and the feature columns}."""
+    with conn:
+        for r in rows:
+            ok = r["status"] == "ok"
+            conn.execute(
+                f"INSERT OR REPLACE INTO audio_features (track_id, status, checked_at, via, "
+                f"{', '.join(AUDIO_COLUMNS)}) VALUES (?, ?, ?, ?, {', '.join('?' * len(AUDIO_COLUMNS))})",
+                (r["track_id"], r["status"], now, r.get("via") if ok else None,
+                 *[r.get(c) if ok else None for c in AUDIO_COLUMNS]),
+            )
+
+
+def audio_counts(conn: sqlite3.Connection, now: int, retry_after: int) -> dict:
+    """Where the audio fill stands. total = tracks in the cache."""
+    row = conn.execute(
+        "SELECT COUNT(*) AS total, "
+        "COALESCE(SUM(af.track_id IS NOT NULL), 0) AS checked, "
+        "COALESCE(SUM(af.status = 'ok'), 0) AS found, "
+        f"COALESCE(SUM({_AUDIO_PENDING}), 0) AS pending "
+        "FROM tracks t LEFT JOIN audio_features af ON af.track_id = t.id",
+        (now - retry_after,),
+    ).fetchone()
+    return {k: int(row[k]) for k in ("total", "checked", "found", "pending")}
+
+
 # ---------------------------------------------------------------- background job lock
 
 def acquire_job(conn: sqlite3.Connection, name: str, owner: str, now: int, stale_after: int,
@@ -400,6 +456,7 @@ def remove_playlists(conn: sqlite3.Connection, playlist_ids: list[str]) -> None:
 def _prune(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM tracks WHERE id NOT IN (SELECT track_id FROM playlist_tracks)")
     conn.execute("DELETE FROM track_artists WHERE track_id NOT IN (SELECT id FROM tracks)")
+    conn.execute("DELETE FROM audio_features WHERE track_id NOT IN (SELECT id FROM tracks)")
     conn.execute("DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM track_artists)")
 
 

@@ -118,6 +118,7 @@ def test_all_clear_collapses_to_one_line(empty):
     import time
     for key in years._songs(empty):
         years.save(empty, key, None, int(time.time()))
+    store.save_audio(empty, [{"track_id": t, "status": "missing"} for t in ("t1", "t2")], int(time.time()))
     lines = health.library_health(empty).splitlines()
     assert len(lines) == 2 and lines[1].startswith("No issues: exact duplicates inside a playlist;")
 

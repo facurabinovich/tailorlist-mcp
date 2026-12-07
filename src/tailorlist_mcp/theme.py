@@ -27,7 +27,7 @@ DANGER, WARN = "#E66767", "#F5A623"
 MUTED_BAR = "#535353"      # the non-highlighted bars when one bar is highlighted (chart guide only)
 
 TAGLINE = "Music, made to measure."
-FOOTER_NOTE = "Runs on your computer. Nothing leaves it except calls to Spotify and MusicBrainz."
+FOOTER_NOTE = "Runs on your computer. Nothing leaves it except calls to Spotify, MusicBrainz and ReccoBeats."
 #: Plus Jakarta Sans (variable weight, latin subset; SIL Open Font License, see ui/fonts/OFL.txt). It is embedded in
 #: every page, so pages work offline and inside the MCP App sandbox, and load nothing from a third party.
 FONT_FILE = UI_DIR / "fonts" / "PlusJakartaSans-latin.woff2"

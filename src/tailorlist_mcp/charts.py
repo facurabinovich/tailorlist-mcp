@@ -90,3 +90,10 @@ def orphans_hint(n_rows: int) -> str | None:
     if n_rows < MIN_ROWS:
         return None
     return _finish(["bar chart of the Orphans column, one bar per suggested playlist."], FALLBACK_TABLE_ONLY)
+
+
+def coverage_hint(n_rows: int) -> str | None:
+    if n_rows < MIN_ROWS:
+        return None
+    return _finish([f"horizontal bar chart, one bar per Playlist (worst first), value = %."
+                    + (f" Chart the {TOP_N} shown." if n_rows > TOP_N else "")], FALLBACK_TABLE_ONLY)

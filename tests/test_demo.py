@@ -5,7 +5,7 @@ import anyio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from tailorlist_mcp import (browser, collection, dashboard, demo, drafts, genre_fill, health, menu, merge_split,
+from tailorlist_mcp import (audio_fill, browser, collection, dashboard, demo, drafts, genre_fill, health, menu, merge_split,
                             orphans, queries, server, store, write, years)
 
 from test_collection import FakeClient, PL_A
@@ -25,6 +25,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_client", no_network)
     monkeypatch.setattr(genre_fill.FILL, "start", no_network)
     monkeypatch.setattr(years.FILL, "start", no_network)
+    monkeypatch.setattr(audio_fill.FILL, "start", no_network)
     return tmp_path
 
 
@@ -121,8 +122,41 @@ def test_draft_tools_work_on_the_demo(loaded):
 def test_data_tools_do_not_call_the_network(loaded):
     assert demo.FILLED_IN in server.fill_genres()
     assert demo.FILLED_IN in server.fill_years()
+    assert demo.FILLED_IN in server.fetch_audio_features()
+    assert demo.FILLED_IN in server.fetch_audio_features(retry_missing=True)
     out = anyio.run(server.find_replaced_tracks)
     assert demo.FILLED_IN in out and "Replaced:" in out
+
+
+def _audio_rows(conn):
+    return {r["track_id"]: {k: r[k] for k in r.keys() if k != "checked_at"}
+            for r in conn.execute("SELECT * FROM audio_features")}
+
+
+def test_most_demo_tracks_have_audio_features_and_are_the_same_on_every_load(loaded):
+    rows = _audio_rows(loaded)
+    tracks = loaded.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
+    assert len(rows) == tracks
+    ok = [r for r in rows.values() if r["status"] == "ok"]
+    assert 0.85 <= len(ok) / tracks <= 0.95
+    assert all(0 <= r["energy"] <= 1 and -30 <= r["loudness"] <= 0 and 50 <= r["tempo"] <= 200 for r in ok)
+    demo.load(loaded)
+    assert _audio_rows(loaded) == rows
+    assert {r["id"] for r in dashboard.records(loaded) if r["energy"] is not None} == {t for t, r in rows.items() if r["status"] == "ok"}
+
+
+def test_audio_features_follow_the_genre_family_and_versions_copy_the_original(loaded):
+    recs = dashboard.records(loaded)
+    frame = dashboard.tracks_frame(recs).drop_duplicates("track_id")
+    assert frame["energy"].dtype == float
+    electronic = frame[frame["artist_genres"].str.contains("techno|house")]
+    folk = frame[frame["artist_genres"].str.contains("folk|singer-songwriter")]
+    assert electronic["energy"].mean() > folk["energy"].mean() + 0.2
+    assert folk["acousticness"].mean() > electronic["acousticness"].mean() + 0.3
+
+
+def test_demo_audio_does_not_move_the_rest_of_the_collection():
+    assert len({row["track"]["id"] for _, rows in demo.build() for row in rows}) == 507
 
 
 # ---------------------------------------------------------------- the server tools

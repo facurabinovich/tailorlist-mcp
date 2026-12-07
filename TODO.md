@@ -27,8 +27,6 @@ Nothing running.
 Needs its own plan (check the original app first: Enrich page, `audio_dna.py`, `clustering.py`,
 already ported and not wired to any tool).
 
-- `fetch_audio_features(playlists?)`: ReccoBeats in the background, with progress, retry of
-  failed tracks and coverage stats.
 - KMeans mode in `group_tracks` (auto k by elbow/silhouette or manual k, auto-named groups).
 - Audio metrics in `collection_stats` and `find_tracks`; audio sections in `show_overview` and
   `show_playlist`; audio items in the `start` prompt.
@@ -100,6 +98,19 @@ Plan:
 4. Navidrome third, if there is interest.
 
 ## Done
+
+### Phase 4, step 1 (2026-12-07)
+
+- **`fetch_audio_features(retry_missing?)`** (plan 02, `audio_fill.py`, `sources/reccobeats.py`
+  rewritten): ReccoBeats in the background, 40 Spotify IDs per call, 1 call/s; tracks it lacks are
+  asked again under the version Spotify plays now (`via='current'`), 'missing' retried after 30
+  days. New `audio_features` table (pruned with the tracks); `records()` carries the features;
+  demo features generated per genre family; load hint, menu, health block, glossary term; footer
+  and README name ReccoBeats. Checked: 593 tests pass on 3.12 and 3.10; real run on a copy of the
+  cache: 2,644 of 2,923 tracks (90%), 137 of them through the current version, 279 not in
+  ReccoBeats, about 2.5 min, no errors (the run also resumed after its process was killed); the
+  real cache untouched. One track came back with tempo and energy 0 (plan 03: treat as missing?).
+  Not yet run from Claude on the real cache (needs a server restart).
 
 ### Wave 4 (2026-11-16)
 

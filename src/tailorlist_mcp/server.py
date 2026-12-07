@@ -17,7 +17,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
-from tailorlist_mcp import (__version__, browser, collection, corrections, dashboard, demo, drafts, export, facts,
+from tailorlist_mcp import (__version__, audio_fill, browser, collection, corrections, dashboard, demo, drafts, export, facts,
                             genre_fill, glossary, health, menu, merge_split, orphans, progress, semantic, years, queries,
                             settings, setup_guide, store, theme,
                             write)
@@ -41,8 +41,9 @@ numbers. For questions use the data tools (library_health, collection_stats, fin
 find_duplicates, compare_playlists, find_replaced_tracks). Be visual: chart every table of 3+
 rows as its `Chart:` line says, one chart per answer, styled as explain('chart style') says; comment on it, don't repeat it. Never browse
 Spotify's website or read the cache file. When a term needs explaining, call explain(term).
-Many artists lack genres: offer fill_genres; compilations and reissues date songs by the album:
-offer fill_years. Start either only with their OK.
+Offer fill_genres (many artists lack genres), fill_years (compilations date songs by the album)
+and fetch_audio_features (energy, mood, tempo; to group by sound). Start them only with
+their OK.
 
 Curate: group_tracks (preview_only first to show counts) -> the draft opens -> review it
 together -> edit_draft until they're happy. Suggest a playlist name for each group (e.g.
@@ -52,8 +53,8 @@ Writing to Spotify: every write tool only previews and returns a code; confirm_w
 is the only thing that writes. Show the preview (new playlists come out public: Spotify
 ignores private; say they can make it private in the app), and call confirm_write only after
 the user explicitly approves that exact preview. When a preview lists replaced album versions or unavailable tracks, ask: all
-current versions (recommend it: it's the version Spotify actually plays, its stats are up
-to date, often a newer remaster), keep the saved ones, or a mix. Never delete playlists.
+current versions (recommend it: it's what Spotify plays, often a newer
+remaster), keep the saved ones, or a mix. Never delete playlists.
 undo_last_write reverts the last add, remove, replace, sort or dedupe. reset_progress deletes the
 organizing progress: only with explicit consent.
 
@@ -147,6 +148,17 @@ def _years_hint(conn) -> str:
             f"year). fill_years can look them up in MusicBrainz in the background (about {minutes} min); offer it, don't start it unasked.")
 
 
+def _audio_hint(conn) -> str:
+    """One line for load_playlists when tracks have no audio features yet."""
+    import time
+    pending = store.audio_counts(conn, int(time.time()), audio_fill.RETRY_AFTER)["pending"]
+    if not pending:
+        return ""
+    minutes = max(1, round(pending * audio_fill.AudioFill.SECONDS_PER_ITEM / 60))
+    return (f"\n{pending} tracks have no audio features yet. fetch_audio_features gets them from ReccoBeats in the "
+            f"background (about {minutes} min); offer it, don't start it unasked.")
+
+
 # ---------------------------------------------------------------- dashboard tools (MCP Apps)
 
 apps = Apps()
@@ -193,7 +205,7 @@ async def load_playlists(playlists: list[str], ctx: Context, force: bool = False
         with closing(store.connect()) as conn:
             loaded = collection.load_playlists(client, conn, playlists, force=force, progress=progress)
             data = dashboard.overview_data(conn)
-            hint = _genres_hint(conn) + _years_hint(conn)
+            hint = _genres_hint(conn) + _years_hint(conn) + _audio_hint(conn)
         data["load"] = loaded["results"]
         lines = ["- The demo collection was removed: it never mixes with your own playlists."] if loaded["cleared_demo"] else []
         for r in loaded["results"]:
@@ -1058,6 +1070,29 @@ def fill_years() -> str:
             return demo.FILLED_IN
         status = years.FILL.start(conn)
         return years.describe(status, years.moved_tracks(conn))
+
+
+@mcp.tool()
+def fetch_audio_features(retry_missing: bool = False) -> str:
+    """Get each track's audio features (energy, mood, danceability, tempo and more) from ReccoBeats
+    (free, no account): needed to analyze and group by sound.
+
+    Runs in the background and returns at once; call it again to see progress (it never starts a
+    second run). It covers every track in the cache, 40 per request: about 2 minutes per 3,000
+    tracks. Results are saved as they arrive and a stopped run resumes. Tracks ReccoBeats doesn't
+    have are not asked again for 30 days; retry_missing=True asks about them again now. The track
+    IDs are sent to ReccoBeats, a third party: start it only if the user agrees.
+    """
+    with closing(store.connect()) as conn:
+        if not conn.execute("SELECT 1 FROM tracks LIMIT 1").fetchone():
+            raise ToolError("Nothing loaded yet. Use list_my_playlists, ask which playlists to load, then load_playlists.")
+        if demo.is_demo(conn):
+            return demo.FILLED_IN
+        if retry_missing:
+            with conn:
+                conn.execute("DELETE FROM audio_features WHERE status = 'missing'")
+        status = audio_fill.FILL.start(conn)
+        return audio_fill.describe(status, audio_fill.coverage(conn))
 
 
 @mcp.tool()

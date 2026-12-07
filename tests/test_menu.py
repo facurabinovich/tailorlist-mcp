@@ -42,6 +42,7 @@ def clean(empty):
     _save(c, 2, "Liked Songs", [_row("t1", "Alpha")], pid=store.LIKED_ID)
     store.save_artist_details(c, [{"id": "a1", "genres": ["rock"], "popularity": 1}])
     c.execute("INSERT INTO original_years (artist, song, year, checked_at) SELECT 'a1', lower(name), 2000, 1 FROM tracks")
+    store.save_audio(c, [{"track_id": t, "status": "missing"} for t in ("t1", "t2")], 10**10)   # asked, ReccoBeats lacks them
     progress.mark_done(c, ["t1", "t2"])
     c.commit()
     return c
@@ -132,3 +133,12 @@ def test_what_can_i_do_tool_reads_the_cache_it_is_given(tmp_path, monkeypatch):
     real_connect = store.connect
     monkeypatch.setattr(store, "connect", lambda *a: real_connect(tmp_path / "cache.db"))
     assert "Everything Tailorlist can do" in server.what_can_i_do()
+
+
+def test_audio_suggestion_and_health_block_until_asked(messy):
+    from tailorlist_mcp import health
+    assert menu._audio(messy, []) == "2 tracks have no audio features yet: fetch_audio_features gets them from ReccoBeats."
+    assert "Audio features not fetched: 2" in health.library_health(messy)
+    store.save_audio(messy, [{"track_id": t, "status": "missing"} for t in ("t1", "t2")], 10**10)
+    assert menu._audio(messy, []) is None
+    assert health.audio_not_fetched(messy) == (0, [])

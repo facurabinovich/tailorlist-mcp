@@ -38,9 +38,11 @@ def records(conn: sqlite3.Connection) -> list[dict]:
     known, sources = years.known_years(conn), years.year_sources(conn)
     out = []
     for r in conn.execute(
-        "SELECT pt.playlist_id, pt.position, pt.added_at, p.name AS playlist_name, t.* "
+        f"SELECT pt.playlist_id, pt.position, pt.added_at, p.name AS playlist_name, t.*, "
+        f"{', '.join('af.' + c + ' AS af_' + c for c in store.AUDIO_COLUMNS)} "
         "FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id "
-        "JOIN tracks t ON t.id = pt.track_id ORDER BY p.name, pt.position"
+        "JOIN tracks t ON t.id = pt.track_id "
+        "LEFT JOIN audio_features af ON af.track_id = t.id AND af.status = 'ok' ORDER BY p.name, pt.position"
     ):
         artists = artists_by_track.get(r["id"], [])
         primary = artists[0] if artists else None
@@ -70,6 +72,8 @@ def records(conn: sqlite3.Connection) -> list[dict]:
             # Original app: genres of the primary artist, comma-separated.
             "artist_genres": ", ".join(genres),
             "url": r["url"],
+            # ReccoBeats audio features (fetch_audio_features); None when not fetched or not found.
+            **{c: r["af_" + c] for c in store.AUDIO_COLUMNS},
         })
     return out
 
@@ -92,6 +96,9 @@ def tracks_frame(recs: list[dict]) -> pd.DataFrame:
     if "album_release_date" in df.columns:
         df["album_year"] = parse_release_year(df["album_release_date"])
     df["decade"] = (df["release_year"] // 10 * 10).where(df["release_year"].notna())
+    for column in store.AUDIO_COLUMNS:        # a column of only None would be object dtype
+        if column in df.columns:
+            df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
     return add_artist_display(df)
 
 

@@ -42,7 +42,8 @@ ARTISTS = 120
 NO_GENRE_ARTISTS = 6
 
 ONLY_FOR_DEMO = ("This is the demo collection: connect your Spotify (connect_spotify) to write playlists.")
-FILLED_IN = "This is the demo collection: its genres and original years are already filled in, so nothing is looked up."
+FILLED_IN = ("This is the demo collection: its genres, original years and audio features are already filled in, "
+            "so nothing is looked up.")
 REAL_LOADED = ("You already have your own playlists loaded; the demo is for trying Tailorlist before connecting.")
 
 
@@ -158,6 +159,45 @@ class _Song:
     kind: str = "song"   # song, compilation, remaster, live
 
 
+# Audio features by genre family: what differs from _AUDIO_BASE (energy, danceability, acousticness, ... tempo).
+_AUDIO_BASE = {"energy": 0.55, "danceability": 0.55, "acousticness": 0.35, "valence": 0.5, "speechiness": 0.06,
+               "instrumentalness": 0.1, "liveness": 0.18, "loudness": -9.0, "tempo": 115.0}
+_AUDIO_FAMILY = {
+    "Electronic": {"energy": 0.75, "danceability": 0.7, "acousticness": 0.1, "tempo": 124.0},
+    "Folk": {"energy": 0.3, "acousticness": 0.8, "tempo": 100.0},
+    "Classical": {"energy": 0.3, "acousticness": 0.8, "tempo": 100.0},
+    "Hip-Hop": {"speechiness": 0.25, "danceability": 0.75},
+    "Rock": {"energy": 0.7, "tempo": 125.0},
+    "Jazz": {"acousticness": 0.6, "instrumentalness": 0.4},
+}
+_AUDIO_SHARE = 0.9          # share of the tracks ReccoBeats "has"
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _audio_of(song_family: str, track_id: str, seed: int, like: dict | None = None) -> dict | None:
+    """Audio features of one demo track, or None when ReccoBeats "doesn't have" it.
+
+    Its own generator (seeded per track), so the main random stream, and with it the tracks the tests count,
+    doesn't move. `like`: the features of the song this track is another version of (copied with a little noise)."""
+    rng = random.Random(f"{seed}:audio:{track_id}")
+    if rng.random() >= _AUDIO_SHARE:
+        return None
+    base = {**_AUDIO_BASE, **_AUDIO_FAMILY.get(song_family, {})}
+    out: dict = {}
+    for name, level in (like or base).items():
+        if name in ("key", "mode"):
+            continue
+        sd = 0.03 if like else (3.0 if name == "loudness" else 15.0 if name == "tempo" else 0.12)
+        low, high = (-30.0, 0.0) if name == "loudness" else (50.0, 200.0) if name == "tempo" else (0.0, 1.0)
+        out[name] = round(_clamp(rng.gauss(level, sd), low, high), 4 if name not in ("loudness", "tempo") else 2)
+    out["key"] = like["key"] if like else rng.randint(0, 11)
+    out["mode"] = like["mode"] if like else int(rng.random() < 0.7)
+    return out
+
+
 @dataclass
 class Collection:
     playlists: list[tuple[dict, list[dict]]]
@@ -165,6 +205,7 @@ class Collection:
     no_genres: list[str]                        # artist IDs looked up in MusicBrainz "with nothing found"
     years: list[tuple[tuple[str, str], int | None]]
     relinks: dict[str, dict]                    # store.save_relinks shapes
+    audio: list[dict] = field(default_factory=list)   # store.save_audio shapes: features for ~90% of the tracks
     facts: dict = field(default_factory=dict)   # what was planted, for tests
 
 
@@ -412,6 +453,7 @@ def _generate(seed: int = SEED) -> Collection:
     originals = [s for name in names if name != "Summer drive" for s in seqs[name] if s.kind == "song"]
     originals = list(dict.fromkeys(originals))
     versions: list[tuple[_Song, str]] = []
+    version_of: dict[str, _Song] = {}                  # a version's track ID -> the song it is another release of
     for original, kind in zip(rng.sample(originals, 8), ["remaster"] * 6 + ["live"] * 2):
         home = next(n for n in names if original in seqs[n])
         if kind == "remaster":
@@ -424,6 +466,7 @@ def _generate(seed: int = SEED) -> Collection:
         away = rng.choice([n for n in names if n not in (home, "Summer drive")])
         seqs[away].insert(rng.randrange(len(seqs[away]) + 1), other)
         versions.append((other, away))
+        version_of[other.track["id"]] = original
 
     # Planted: the same track twice in one playlist.
     duplicated: list[tuple[str, _Song]] = []
@@ -481,10 +524,19 @@ def _generate(seed: int = SEED) -> Collection:
         key = years_mod.song_of(s.track["name"], s.artists[0][1])
         if key:
             years[key] = None if s.kind == "compilation" else s.year
+    audio: list[dict] = []
+    songs = {s.track["id"]: s for q in seqs.values() for s in q}
+    songs.update({s.track["id"]: s for s in liked})
+    for tid, s in songs.items():
+        like = None
+        if tid in version_of:
+            like = _audio_of(version_of[tid].family, version_of[tid].track["id"], seed)
+        features = _audio_of(s.family, tid, seed, like)
+        audio.append({"track_id": tid, "status": "ok" if features else "missing", "via": "id", **(features or {})})
     details = [{"id": a.id, "genres": a.genres if a.shown_genres else [], "popularity": a.popularity} for a in artists]
     return Collection(
         playlists=playlists, artists=details, no_genres=[a.id for a in artists if not a.shown_genres],
-        years=list(years.items()), relinks=relinks,
+        years=list(years.items()), relinks=relinks, audio=audio,
         facts={"compilation_albums": sorted({s.track["album"] for s in compilations}),
                "versions": [(v.track["name"], away) for v, away in versions],
                "duplicated": [(n, s.track["name"]) for n, s in duplicated],
@@ -567,6 +619,7 @@ def load(conn: sqlite3.Connection, seed: int = SEED) -> dict:
     for key, year in data.years:
         years_mod.save(conn, key, year, now, "search")
     store.save_relinks(conn, data.relinks, now)
+    store.save_audio(conn, data.audio, now)
     return {"playlists": [{"id": p["id"], "name": p["name"], "tracks": len(rows)} for p, rows in data.playlists]}
 
 

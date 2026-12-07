@@ -1,134 +1,120 @@
-"""ReccoBeats audio-features client.
+"""ReccoBeats audio features (free, no account).
 
-  - fetch_audio_features: two-step ReccoBeats lookup for one Spotify track ID.
-  - map_audio_features: ReccoBeats response -> flat audio-feature dict.
+GET https://api.reccobeats.com/v1/audio-features?ids=<spotify id>,<spotify id>,...
+takes Spotify track IDs directly, up to 40 per call. IDs it doesn't know are left out of the
+answer; the rows are matched back by the Spotify ID at the end of each row's `href`. The docs
+give no rate numbers (429 with Retry-After, "avoid spam requests"): one call per second here.
 """
+from __future__ import annotations
 
-import logging
 import re
+import time
+from collections.abc import Callable
 
 import requests
 
-logger = logging.getLogger(__name__)
+from tailorlist_mcp import __version__
+from tailorlist_mcp.sources.musicbrainz import PROJECT_URL, Throttle
 
-_LOOKUP_ENDPOINT   = "https://api.reccobeats.com/v1/track"
-_FEATURES_ENDPOINT = "https://api.reccobeats.com/v1/track/{reccobeats_id}/audio-features"
+API = "https://api.reccobeats.com/v1/audio-features"
+USER_AGENT = f"tailorlist-mcp/{__version__} ( {PROJECT_URL} )"
 
+BATCH = 40                  # IDs per call (45 gives a 400)
+MIN_INTERVAL = 1.0          # seconds between calls
+_MAX_TRIES = 5
+_DEFAULT_RETRY_AFTER = 5.0
+_MAX_BACKOFF = 60.0
+_TIMEOUT = 10
 
-def fetch_audio_features(spotify_id: str) -> tuple[dict | None, str]:
-    """
-    Two-step ReccoBeats lookup for one track.
-
-    Step 1: GET /v1/track?ids={spotify_id} → extract content[0].id
-    Step 2: GET /v1/track/{reccobeats_id}/audio-features → audio features
-
-    Returns:
-        (data_dict, "ok")   — step 2 succeeded; data_dict is the features JSON
-        (None,      "skip") — step 1 returned empty content (track not in ReccoBeats)
-        (None,      "fail") — step 1 HTTP error OR step 2 failed
-    """
-    # ── Step 1: resolve Spotify ID → ReccoBeats internal ID ──────────────────
-    try:
-        resp1 = requests.get(_LOOKUP_ENDPOINT, params={"ids": spotify_id}, timeout=10)
-        resp1.raise_for_status()
-        payload = resp1.json()
-    except requests.exceptions.Timeout:
-        logger.warning("ReccoBeats step-1 timeout for %s", spotify_id)
-        return None, "fail"
-    except requests.exceptions.RequestException as exc:
-        logger.warning("ReccoBeats step-1 request error for %s: %s", spotify_id, exc)
-        return None, "fail"
-    except ValueError:
-        logger.warning("ReccoBeats step-1 invalid JSON for %s", spotify_id)
-        return None, "fail"
-
-    content = payload.get("content", [])
-    if not content:
-        logger.debug("ReccoBeats step-1 empty content for %s — SKIP", spotify_id)
-        return None, "skip"
-
-    reccobeats_id = str(content[0]["id"])
-    if not re.match(r'^[a-zA-Z0-9_-]{1,100}$', reccobeats_id):
-        logger.warning("ReccoBeats returned unexpected id format for %s: %r", spotify_id, reccobeats_id)
-        return None, "fail"
-
-    # ── Step 2: fetch audio features ──────────────────────────────────────────
-    url2 = _FEATURES_ENDPOINT.format(reccobeats_id=reccobeats_id)
-    try:
-        resp2 = requests.get(url2, timeout=10)
-        if resp2.status_code == 404:
-            logger.debug("ReccoBeats step-2 404 for %s (rb_id=%s)", spotify_id, reccobeats_id)
-            return None, "fail"
-        resp2.raise_for_status()
-        return resp2.json(), "ok"
-    except requests.exceptions.Timeout:
-        logger.warning("ReccoBeats step-2 timeout for %s", spotify_id)
-        return None, "fail"
-    except requests.exceptions.RequestException as exc:
-        logger.warning("ReccoBeats step-2 request error for %s: %s", spotify_id, exc)
-        return None, "fail"
-    except ValueError:
-        logger.warning("ReccoBeats step-2 invalid JSON for %s", spotify_id)
-        return None, "fail"
+_HREF_ID = re.compile(r"track/([A-Za-z0-9]{22})")
+_METRICS = ("danceability", "energy", "loudness", "speechiness", "acousticness",
+            "instrumentalness", "liveness", "valence", "tempo")
 
 
-def map_audio_features(spotify_id: str, data: dict) -> dict | None:
-    """
-    Map ReccoBeats audio-features response to dim_audio_features column values.
+class ReccoBeatsError(RuntimeError):
+    """ReccoBeats kept failing or refusing (after backoff). Nothing was learned about these tracks."""
 
-    ReccoBeats returns 'key'; our schema uses 'key_value' (reserved word workaround).
-    Fields not returned by ReccoBeats (time_signature, track_number, disc_number)
-    stay NULL; explicit stays False.
 
-    Returns None if no audio metrics are present in the response.
-    """
-    def _f(key: str) -> float | None:
+def map_audio_features(data: dict) -> dict | None:
+    """One ReccoBeats row -> the feature columns (floats, ints, None when absent).
+
+    None when the row has no audio metric at all (it counts as not found)."""
+    def _num(key: str, cast):
         val = data.get(key)
         if val is None:
             return None
         try:
-            return float(val)
+            return cast(val)
         except (TypeError, ValueError):
             return None
 
-    def _i(key: str) -> int | None:
-        val = data.get(key)
-        if val is None:
-            return None
-        try:
-            return int(val)
-        except (TypeError, ValueError):
-            return None
-
-    # ReccoBeats returns 'key'; our schema column is 'key_value' (reserved word)
-    key_val = _i("key")
-
-    mapped = {
-        "spotify_id":        spotify_id,
-        "danceability":      _f("danceability"),
-        "energy":            _f("energy"),
-        "key_value":         key_val,
-        "loudness":          _f("loudness"),
-        "mode":              _i("mode"),
-        "speechiness":       _f("speechiness"),
-        "acousticness":      _f("acousticness"),
-        "instrumentalness":  _f("instrumentalness"),
-        "liveness":          _f("liveness"),
-        "valence":           _f("valence"),
-        "tempo":             _f("tempo"),
-        # ReccoBeats does not provide these columns
-        "time_signature":    None,
-        "track_number":      None,
-        "disc_number":       None,
-        "explicit":          False,
-    }
-
-    audio_metrics = (
-        "danceability", "energy", "loudness", "speechiness",
-        "acousticness", "instrumentalness", "liveness", "valence", "tempo",
-    )
-    if all(mapped[f] is None for f in audio_metrics):
-        logger.warning("ReccoBeats returned no usable audio metrics for %s", spotify_id)
+    mapped = {m: _num(m, float) for m in _METRICS}
+    mapped["key"] = _num("key", int)
+    mapped["mode"] = _num("mode", int)
+    if all(mapped[m] is None for m in _METRICS):
         return None
-
     return mapped
+
+
+class ReccoBeatsClient:
+    def __init__(
+        self,
+        session: requests.Session | None = None,
+        throttle: Throttle | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self._http = session or requests.Session()
+        self._throttle = throttle or Throttle(MIN_INTERVAL)
+        self._sleep = sleep
+
+    def _get(self, ids: list[str]) -> dict:
+        for attempt in range(_MAX_TRIES):
+            self._throttle.wait()
+            try:
+                resp = self._http.get(
+                    API, params={"ids": ",".join(ids)},
+                    headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=_TIMEOUT,
+                )
+            except requests.RequestException:
+                self._sleep(min(2 ** (attempt + 1), _MAX_BACKOFF))
+                continue
+            if resp.status_code == 429:
+                try:
+                    wait = float(resp.headers.get("Retry-After", ""))
+                except ValueError:
+                    wait = _DEFAULT_RETRY_AFTER
+                self._sleep(min(wait, _MAX_BACKOFF))
+                continue
+            if resp.status_code >= 500:
+                self._sleep(min(2 ** (attempt + 1), _MAX_BACKOFF))
+                continue
+            if resp.status_code >= 400:
+                raise ReccoBeatsError(f"ReccoBeats audio-features -> {resp.status_code}")
+            try:
+                body = resp.json()
+            except ValueError as exc:
+                raise ReccoBeatsError("ReccoBeats audio-features returned invalid JSON") from exc
+            if not isinstance(body, dict):
+                raise ReccoBeatsError("ReccoBeats audio-features returned an unexpected answer")
+            return body
+        raise ReccoBeatsError(f"ReccoBeats audio-features kept failing after {_MAX_TRIES} tries.")
+
+    def audio_features(self, ids: list[str]) -> dict[str, dict]:
+        """One call for up to 40 Spotify IDs -> {spotify_id: features} for the ones ReccoBeats has."""
+        if not ids:
+            return {}
+        if len(ids) > BATCH:
+            raise ValueError(f"at most {BATCH} IDs per call")
+        asked = set(ids)
+        found: dict[str, dict] = {}
+        content = self._get(ids).get("content")
+        for row in content if isinstance(content, list) else []:
+            if not isinstance(row, dict):
+                continue
+            match = _HREF_ID.search(str(row.get("href") or ""))
+            if not match or match.group(1) not in asked:
+                continue
+            mapped = map_audio_features(row)
+            if mapped:
+                found[match.group(1)] = mapped
+        return found

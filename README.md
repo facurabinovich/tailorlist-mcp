@@ -1,8 +1,9 @@
 # Tailorlist MCP
 
 > Status: phases 1 to 3 work: reading your playlists, analysis, dashboards, grouping tracks into
-> draft playlists, and writing to Spotify. Not available yet: audio features from ReccoBeats and
-> grouping by sound (phase 4), and a packaged install (phase 5). Install is from source.
+> draft playlists, and writing to Spotify. Phase 4 has started: audio features from ReccoBeats can be
+> fetched (`fetch_audio_features`); using them (grouping by sound, audio charts) is not available yet.
+> A packaged install is phase 5. Install is from source.
 
 An MCP server that lets Claude read, analyze and reorganize **your own** Spotify library:
 find duplicates across playlists, group thousands of tracks by genre family (grouping by sound
@@ -25,7 +26,10 @@ playlist from an exact list of tracks. Reorganizing a collection you already hav
   5,000-track library doesn't flood the conversation.
 - Genres come from Spotify, filled in from MusicBrainz where Spotify has none. Release years
   can be dated by the original release, also from MusicBrainz.
-- Planned (phase 4, not available yet): audio features from ReccoBeats, and grouping by sound.
+- Audio features (energy, mood, tempo and more) come from ReccoBeats, a free service that needs no
+  account: `fetch_audio_features` sends your tracks' Spotify IDs (only the IDs) to it, 40 per request,
+  and a whole library takes about 2 minutes. It runs only when you agree. Using the features to group
+  by sound is planned, not available yet.
 - It previews every change before writing, and never deletes a playlist.
 
 ## Setup (for now, from source)
@@ -68,7 +72,9 @@ Available now, grouped by what they do:
 - **Enrichment:** `fill_genres` (MusicBrainz genres for artists Spotify leaves empty, in the
   background, about 1 request per second), `fill_years` (original release year per song, also
   from MusicBrainz, about 1.6 seconds per song), `set_year` and `set_genre` (fix a year or an
-  artist's genres by hand; they win over MusicBrainz and Spotify)
+  artist's genres by hand; they win over MusicBrainz and Spotify), `fetch_audio_features`
+  (energy, mood, danceability, tempo and more from ReccoBeats, in the background, about 2 minutes
+  per 3,000 tracks; the track IDs are sent to ReccoBeats)
 
 The dashboards open in your browser (`~/.tailorlist-mcp/overview.html`; set
 `TAILORLIST_OPEN_BROWSER=0` to turn that off) and are also an MCP App, which Claude Desktop can
