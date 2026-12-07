@@ -109,7 +109,8 @@ Plan:
   and README name ReccoBeats. Checked: 593 tests pass on 3.12 and 3.10; real run on a copy of the
   cache: 2,644 of 2,923 tracks (90%), 137 of them through the current version, 279 not in
   ReccoBeats, about 2.5 min, no errors (the run also resumed after its process was killed); the
-  real cache untouched. One track came back with tempo and energy 0 (plan 03: treat as missing?).
+  real cache untouched. One track came back as an empty analysis (all zeros, -60 dB): rows with
+  tempo and energy both 0 now count as not found (Facu agreed, 2026-12-07).
   Not yet run from Claude on the real cache (needs a server restart).
 
 ### Wave 4 (2026-11-16)

@@ -124,3 +124,12 @@ def test_every_call_goes_through_the_throttle(clock):
 def test_unparseable_values_become_none():
     out = rb.map_audio_features({"energy": "high", "valence": 0.2, "key": "x"})
     assert out["energy"] is None and out["valence"] == 0.2 and out["key"] is None
+
+
+def test_empty_analysis_counts_as_not_found():
+    from tailorlist_mcp.sources.reccobeats import map_audio_features
+    zeros = {m: 0.0 for m in ("danceability", "energy", "speechiness", "acousticness",
+                              "instrumentalness", "liveness", "valence", "tempo")}
+    assert map_audio_features({**zeros, "loudness": -60.0, "key": 0, "mode": 0}) is None
+    # a quiet track with a beat is real data
+    assert map_audio_features({**zeros, "tempo": 72.0, "loudness": -30.0})["tempo"] == 72.0

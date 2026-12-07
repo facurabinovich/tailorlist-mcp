@@ -38,7 +38,8 @@ class ReccoBeatsError(RuntimeError):
 def map_audio_features(data: dict) -> dict | None:
     """One ReccoBeats row -> the feature columns (floats, ints, None when absent).
 
-    None when the row has no audio metric at all (it counts as not found)."""
+    None when the row has no audio metric at all, or tempo and energy are both 0 (an empty analysis):
+    either counts as not found."""
     def _num(key: str, cast):
         val = data.get(key)
         if val is None:
@@ -52,6 +53,8 @@ def map_audio_features(data: dict) -> dict | None:
     mapped["key"] = _num("key", int)
     mapped["mode"] = _num("mode", int)
     if all(mapped[m] is None for m in _METRICS):
+        return None
+    if mapped["tempo"] == 0 and mapped["energy"] == 0:   # an empty analysis (all zeros, -60 dB): no real data
         return None
     return mapped
 
