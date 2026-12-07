@@ -40,7 +40,7 @@ def test_the_prompt_is_registered():
 
 def test_chapters_and_chart_style():
     text = tour.tour_text()
-    assert 6 <= len(tour.CHAPTERS) <= 8
+    assert 6 <= len(tour.CHAPTERS) <= 9
     assert len(re.findall(r"^\d+\. ", text, re.M)) == len(tour.CHAPTERS)
     assert 'explain("chart style")' in text
     assert "next?" in text and "artifact" in text

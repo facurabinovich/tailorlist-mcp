@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 
+from tailorlist_mcp.config import AUDIO_FEATURES, NORMALIZED_FEATURES
+
 HINT_PREFIX = "Chart: "
 FALLBACK_WITH_BARS = "If you can't draw charts here, show the table with its bar column instead."
 FALLBACK_TABLE_ONLY = "If you can't draw charts here, show the table."
@@ -15,7 +17,7 @@ FALLBACK_TABLE_ONLY = "If you can't draw charts here, show the table."
 MIN_ROWS = 3
 TOP_N = 15
 _PARTIAL = "▏▎▍▌▋▊▉"  # 1/8 .. 7/8 of a block
-_COLUMNS = {"decade", "popularity_bin"}
+_COLUMNS = {"decade", "popularity_bin", "tempo_bin", *(f"{f}_bin" for f in NORMALIZED_FEATURES)}
 _LINES = {"year", "month_added"}
 
 
@@ -77,7 +79,7 @@ def compare_hint(n_playlists: int, has_pairs: bool) -> str | None:
     return _finish(parts, FALLBACK_TABLE_ONLY)
 
 
-_TRACK_SORTS = {"popularity": "Pop", "year": "Year", "duration": "Duration", "added": "Added"}
+_TRACK_SORTS = {"popularity": "Pop", "year": "Year", "duration": "Duration", "added": "Added", **{f: f for f in AUDIO_FEATURES}}
 
 
 def tracks_hint(sort: str, n_rows: int) -> str | None:
@@ -97,3 +99,8 @@ def coverage_hint(n_rows: int) -> str | None:
         return None
     return _finish([f"horizontal bar chart, one bar per Playlist (worst first), value = %."
                     + (f" Chart the {TOP_N} shown." if n_rows > TOP_N else "")], FALLBACK_TABLE_ONLY)
+
+
+def audio_profile_hint() -> str:
+    return _finish(["horizontal bars of the seven 0-1 features (the collection, or one colour per playlist when "
+                    "comparing up to 3); the moods as one stacked bar."], FALLBACK_TABLE_ONLY)

@@ -9,7 +9,7 @@ import pytest
 from tailorlist_mcp import dashboard, drafts, progress, queries, store
 from tailorlist_mcp.drafts import GroupFilters
 
-from test_queries import conn  # noqa: F401  (fixture)
+from test_queries import aconn, conn  # noqa: F401  (fixtures)
 
 
 def make(conn, mode="category", by="both", genres=None, also_by_decade=False, filters=None, include_done=False):
@@ -228,6 +228,19 @@ def test_selector_needs_something_and_changes_are_strict(conn):
         edit(conn, d, {"op": "rename", "group": "Pop", "to": "x", "colour": "red"})   # extra field
     with pytest.raises(Exception):
         edit(conn, d, {"op": "explode"})
+
+
+def test_selector_takes_audio_fields_like_find_tracks(aconn):
+    d = make(aconn)
+    edit(aconn, d, {"op": "move", "tracks": {"mood": "Happy", "audio": {"tempo": [125, None]}}, "to": "Pop · 2000s"})
+    assert "t1" in names(d)["Pop · 2000s"] and "t5" not in names(d)["Pop · 2000s"]
+    assert "audio" in drafts.TrackSelector.model_fields and "mood" in drafts.TrackSelector.model_fields
+    assert "audio" in server_doc()
+
+
+def server_doc():
+    from tailorlist_mcp import server
+    return server.edit_draft.__doc__
 
 
 # ---------------------------------------------------------------- progress

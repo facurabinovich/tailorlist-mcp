@@ -28,8 +28,7 @@ Needs its own plan (check the original app first: Enrich page, `audio_dna.py`, `
 already ported and not wired to any tool).
 
 - KMeans mode in `group_tracks` (auto k by elbow/silhouette or manual k, auto-named groups).
-- Audio metrics in `collection_stats` and `find_tracks`; audio sections in `show_overview` and
-  `show_playlist`; audio items in the `start` prompt.
+- Audio sections in `show_overview` and `show_playlist` (plan 05).
 - `sequence_tracks(curve)`: order a playlist by an energy/tempo curve.
 - **`scikit-learn` as an optional extra** (`tailorlist-mcp[audio]`): it is installed today and
   nothing uses it until this phase; the base install should stay light.
@@ -98,6 +97,21 @@ Plan:
 4. Navidrome third, if there is interest.
 
 ## Done
+
+### Phase 4, step 2 (2026-12-07)
+
+- **Audio in the data tools** (plan 03): new `audio_profile(playlists?)` (`audio.py`: coverage,
+  profile per feature for the collection and the 8 largest playlists, mood quadrants, strongest
+  correlations, one sentence in words; no scikit-learn). Filters `audio`, `mood`, `has_audio`;
+  `collection_stats` metrics `avg_<feature>`, `with_audio` and dimensions `mood`, `tempo_bin`,
+  `<feature>_bin`; `find_tracks` sorts by features and shows their columns; `compare_playlists`
+  audio columns and leaders. Ported the playlist-detail audio helpers for plan 05. Glossary (audio
+  features, mood, audio coverage), chart style, menu and `start` prompt, a tour chapter "The sound
+  of it", three audio fun facts. Checked: 631 tests pass on 3.12 and 3.10; the plan's queries on
+  the filled cache copy answer in 1.2-1.5 s and make musical sense (🎺7 low energy and acoustic,
+  🇺🇸7 the most energetic, Mazzy Star and Elliott Smith among the calm 90s songs). Fixed in review:
+  mood shares over tracks with features, filter labels ("energy <= 0.3"), one column for a
+  single-playlist profile. Open: the leaders line lets a 1-track playlist win (Liked Songs).
 
 ### Phase 4, step 1 (2026-12-07)
 

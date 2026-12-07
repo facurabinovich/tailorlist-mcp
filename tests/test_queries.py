@@ -177,3 +177,115 @@ def test_empty_cache(tmp_path):
     with store.connect(tmp_path / "e.db") as c:
         with pytest.raises(queries.QueryError, match="Nothing loaded"):
             queries.collection_stats(c, "decade")
+
+
+# ---------------------------------------------------------------- audio
+
+# t6 has no features (partial coverage). t5 sits exactly on the 0.5 cut of both mood axes (counts as high).
+AUDIO = {
+    "t1": dict(energy=0.9, valence=0.8, danceability=0.7, acousticness=0.1, tempo=128.0, loudness=-4.0),
+    "t2": dict(energy=0.8, valence=0.2, danceability=0.5, acousticness=0.2, tempo=140.0, loudness=-6.0),
+    "t3": dict(energy=0.2, valence=0.7, danceability=0.4, acousticness=0.9, tempo=80.0, loudness=-15.0),
+    "t4": dict(energy=0.1, valence=0.1, danceability=0.3, acousticness=0.8, tempo=60.0, loudness=-20.0),
+    "t5": dict(energy=0.5, valence=0.5, danceability=0.6, acousticness=0.3, tempo=120.0, loudness=-8.0),
+}
+
+
+@pytest.fixture
+def aconn(conn):
+    full = {"speechiness": 0.05, "instrumentalness": 0.0, "liveness": 0.1, "key": 1, "mode": 1}
+    store.save_audio(conn, [{"track_id": t, "status": "ok", "via": "id", **full, **f} for t, f in AUDIO.items()], 0)
+    return conn
+
+
+def test_audio_paths_without_features_answer_one_line(conn):
+    for call in (lambda: queries.collection_stats(conn, "mood"),
+                 lambda: queries.collection_stats(conn, "decade", metrics=["avg_energy"]),
+                 lambda: queries.find_tracks(conn, sort="tempo"),
+                 lambda: queries.find_tracks(conn, Filters(mood="Dark"))):
+        assert call() == queries.NO_AUDIO
+    compared = queries.compare_playlists(conn)
+    assert "Audio %" not in compared and "Audio leaders" not in compared
+    assert "No tracks match" not in queries.find_tracks(conn, Filters(has_audio=False))
+
+
+def test_audio_filters(aconn):
+    def names(**kw):
+        out = queries.find_tracks(aconn, Filters(**kw), sort="name", limit=50)
+        return [line.split(" | ")[1] for line in out.splitlines()[2:] if line[:1].isdigit()]
+    assert names(audio={"energy": [0.7, None]}) == ["Alpha Song", "Beta Song"]
+    assert names(audio={"tempo": [100, 130]}) == ["Alpha Song", "Alpha Song"]        # t1 128 and t5 120
+    assert names(audio={"energy": [None, 0.2], "valence": [0.6, None]}) == ["Gamma"]
+    assert names(mood="happy") == ["Alpha Song", "Alpha Song"]                        # t5 on the cut counts as high
+    assert names(mood="Dark") == ["Delta"]
+    assert names(has_audio=False) == ["Zeta"]
+    assert len(names(has_audio=True)) == 5
+    assert names(audio={"energy": [0.95, None]}) == []
+    with pytest.raises(queries.QueryError, match="Unknown audio feature 'bounce'.*energy"):
+        queries.find_tracks(aconn, Filters(audio={"bounce": [0, 1]}))
+    with pytest.raises(queries.QueryError, match="Unknown mood 'sad'.*Happy, Turbulent, Peaceful, Dark"):
+        queries.find_tracks(aconn, Filters(mood="sad"))
+    with pytest.raises(queries.QueryError, match=r"\[min, max\]"):
+        queries.find_tracks(aconn, Filters(audio={"energy": [0.5]}))
+
+
+def test_stats_audio_metrics_and_mood(aconn):
+    out = lines(queries.collection_stats(aconn, "decade", metrics=["avg_energy", "avg_tempo", "with_audio", "unique_tracks"]))
+    assert out[1] == "decade | avg_energy | avg_tempo | with_audio | unique_tracks | bar"
+    assert out[2].startswith("1990s | 0.85 | 134.0 | 2 | 2 |")          # t1 and t2
+    assert out[3].startswith("2000s | 0.20 | 80.0 | 1 | 1 |")
+    assert any(l.startswith("Audio numbers are based on 5 of 6 tracks with audio features") for l in out)
+    mood = lines(queries.collection_stats(aconn, "mood"))
+    assert [r.split(" | ")[0] for r in mood[2:6]] == ["Happy", "Turbulent", "Peaceful", "Dark"]   # MOOD_NAMES order
+    assert mood[2].split(" | ")[1] == "2"
+    assert "1 unique track has no audio features and is left out of the groups." in mood
+
+
+def test_stats_audio_bins_are_ordered_labelled_and_charted_as_columns(aconn):
+    tempo = queries.collection_stats(aconn, "tempo_bin", metrics=["unique_tracks"])
+    assert [r.split(" | ")[0] for r in tempo.splitlines() if r[:1].isdigit() and " | " in r] == ["60-69", "80-89", "120-129", "140-149"]
+    assert "column chart, x = tempo_bin" in tempo
+    energy = queries.collection_stats(aconn, "energy_bin", metrics=["unique_tracks"])
+    assert [r.split(" | ")[0] for r in energy.splitlines() if r[:1].isdigit() and " | " in r] == ["0.1-0.2", "0.2-0.3", "0.5-0.6", "0.8-0.9", "0.9-1.0"]
+    assert "column chart, x = energy_bin" in energy
+
+
+def test_stats_audio_filters_and_split(aconn):
+    out = queries.collection_stats(aconn, "playlist", metrics=["avg_valence", "with_audio"], filters=Filters(mood="Happy"))
+    assert "One | 0.80 | 1" in out and "Two | 0.50 | 1" in out
+    split = queries.collection_stats(aconn, "mood", split_by="playlist", metrics=["with_audio"])
+    assert "Happy | One | 1" in split
+
+
+def test_find_tracks_sorts_by_feature_and_shows_its_columns(aconn):
+    out = lines(queries.find_tracks(aconn, sort="energy", limit=3))
+    assert "sorted by energy descending" in out[0] and "5 unique tracks match" in out[0]   # Zeta has no features: not listed
+    assert out[1].split(" | ")[:7] == ["#", "Track", "Artist", "Album", "Year", "Duration", "Pop"] and "Energy" in out[1]
+    assert [r.split(" | ")[1] for r in out[2:5]] == ["Alpha Song", "Beta Song", "Alpha Song"]
+    assert "0.900" in out[2]
+    low = lines(queries.find_tracks(aconn, sort="tempo", ascending=True, limit=2))
+    assert low[2].split(" | ")[1] == "Delta" and "60.0" in low[2]
+    both = lines(queries.find_tracks(aconn, Filters(audio={"valence": [0.5, None]}), sort="tempo"))
+    header = both[1].split(" | ")
+    assert header.index("Tempo") < header.index("Valence")            # the sort feature first, then the filtered ones
+    mood = lines(queries.find_tracks(aconn, Filters(mood="Peaceful")))
+    assert all(c in mood[1] for c in ("Energy", "Valence", "Tempo")) and "Danceability" not in mood[1]
+    assert "Energy" not in lines(queries.find_tracks(aconn))[1]
+    assert queries.find_tracks(aconn, Filters(playlists=["Three"]), sort="energy").startswith("No track that matches")
+
+
+def test_find_tracks_feature_sort_hint(aconn):
+    out = queries.find_tracks(aconn, sort="valence", limit=5)
+    assert "Chart: optional: bar chart of the top 10 by valence." in out
+
+
+def test_compare_playlists_with_audio(aconn):
+    out = lines(queries.compare_playlists(aconn))
+    header = out[1].split(" | ")
+    assert header[-6:] == ["Energy", "Valence", "Dance", "Acoustic", "Tempo", "Audio %"]
+    rows = {r.split(" | ")[0]: dict(zip(header, r.split(" | "))) for r in out[2:5]}
+    assert (rows["One"]["Energy"], rows["One"]["Tempo"], rows["One"]["Audio %"]) == ("0.50", "102.0", "100")   # t1 t2 t3 t4
+    assert rows["Two"]["Energy"] == "0.60"                           # entries: t2, t5, t5
+    assert rows["Three"]["Energy"] == "" and rows["Three"]["Audio %"] == "0"
+    leaders = next(l for l in out if l.startswith("Audio leaders"))
+    assert "Most Energetic: Two (0.60)" in leaders and "Most Acoustic: One" in leaders and "Happiest: One" in leaders

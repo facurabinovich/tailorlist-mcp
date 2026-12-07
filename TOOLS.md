@@ -15,7 +15,7 @@ dashboards, data tools for everything else).
   text summary, not the page.
 - **Data tools for everything else.** Claude answers and draws its own charts (artifacts in
   Claude Desktop) from small, already-aggregated tables: `collection_stats` for any count or
-  average by any dimension, `find_tracks` for listings. That covers the artist and album pages,
+  average by any dimension, `find_tracks` for listings, `audio_profile` for the sound of the collection. That covers the artist and album pages,
   the comparison charts and every chart drill-down of the original, plus questions no fixed
   page answered.
 - **Claude never gets the raw collection.** Tools return aggregates or capped listings, so a
@@ -57,17 +57,18 @@ dashboards, data tools for everything else).
 | Tool | What | Phase |
 |---|---|---|
 | `get_playlist_tracks(playlist)` | every track of a playlist, in order (Playlist Detail "All Tracks") | ✅ |
-| `collection_stats(group_by, split_by?, metrics?, filters?, limit?)` | counts and averages by decade, year, artist, album, genre, genre family, playlist, month added or popularity bin, optionally split by a second dimension (e.g. decade × playlist). Metrics: unique tracks, playlist entries, hours, average popularity, share. Same filters as `find_tracks` | ✅ |
-| `find_tracks(filters, sort?, limit?)` | listings with filters: playlists, artist, album, genre or genre family, decade or year range, popularity range, added between, duration range, text in the name, doubtful year (compilation albums still at the album year, or years found only by ISRC); sort by popularity, year, date added, duration. Audio features and mood ⏳4 | ✅ |
+| `collection_stats(group_by, split_by?, metrics?, filters?, limit?)` | counts and averages by decade, year, artist, album, genre, genre family, playlist, month added or popularity bin, optionally split by a second dimension (e.g. decade × playlist). Metrics: unique tracks, playlist entries, hours, average popularity, share. Same filters as `find_tracks`. Audio: metrics `avg_<feature>` (nine) and `with_audio`; group by `mood`, `tempo_bin` (steps of 10 BPM) and `<feature>_bin` (the seven 0-1 features, steps of 0.1); every audio number says how many tracks it is based on | ✅ |
+| `find_tracks(filters, sort?, limit?)` | listings with filters: playlists, artist, album, genre or genre family, decade or year range, popularity range, added between, duration range, text in the name, doubtful year (compilation albums still at the album year, or years found only by ISRC); sort by popularity, year, date added, duration, or any audio feature (`ascending=true` gives the least of it; the listing then shows the feature); filters `audio` (feature ranges), `mood` and `has_audio` | ✅ |
 | `find_duplicates(playlists?, kind?)` | exact duplicates (same Spotify ID twice, across or inside playlists) and different versions (same song, different IDs), with the playlists each one is in | ✅ |
 | `find_orphans(playlists?, limit?)` | (new) Liked Songs that are in no loaded playlist, each with the playlist of the user's that fits best by genre family and decade, or "no clear fit" | ✅ |
 | `what_can_i_do()` | (new) the menu of everything Tailorlist does (the same text as the `start` prompt, from `menu.py`) plus up to 3 suggestions computed from the cache | ✅ |
-| `fun_facts(playlists?, limit?)` | (new) up to 14 ready-made curiosities (your decade, your artist, listening age, busiest month, the song in the most playlists...), each with its numbers, a chart hint and the call that digs deeper; a fact is left out when its data is thin | ✅ |
-| `tour()` | (new) the script of a guided tour in 8 chapters (size, decades, artists, genres, growth, popularity, playlists compared, curiosities), each with the tool call and the chart to draw; also the `tour` prompt, since hosts hide prompts | ✅ |
+| `fun_facts(playlists?, limit?)` | (new) up to 17 ready-made curiosities (your decade, your artist, listening age, busiest month, the song in the most playlists, your mood, fastest and slowest song, your dance floor...), each with its numbers, a chart hint and the call that digs deeper; a fact is left out when its data is thin | ✅ |
+| `tour()` | (new) the script of a guided tour in 9 chapters (size, decades, artists, genres, growth, popularity, the sound of it, playlists compared, curiosities; the sound chapter is skipped without audio features), each with the tool call and the chart to draw; also the `tour` prompt, since hosts hide prompts | ✅ |
 | `library_health(playlists?)` | (new) one offline report of what is off: exact duplicates inside and across playlists, different versions, replaced and unplayable tracks, skipped items, artists without genres, songs not dated yet, doubtful compilation years (heuristic on the album title), near-identical playlists (80% of the smaller, at least 10 tracks); each with the tool that goes deeper | ✅ |
 | `find_replaced_tracks(playlists?)` | tracks with popularity 0: album versions Spotify replaced (with the version it plays now, from relinking) and tracks not playable in the user's country (with alternatives from search). Stats use the current version's popularity. Not in the original app | ✅ |
+| `audio_profile(playlists?)` | (new, approved 2026-11-16) the Audio DNA page in one text answer: coverage, the average of each feature for the collection and up to 8 playlists, the mood split, the strongest correlations (30+ tracks) and one sentence in words. Cache only | ✅ |
 | `explain(term)` | (the original's Glossary page) metric definitions, read when the user asks what a number means; moved out of the server instructions, which Claude Code truncated | ✅ |
-| `compare_playlists(playlists?)` | one row per playlist: size, followers, hours, average duration, longest/shortest track, average popularity, genre diversity, release era (median, oldest, newest year), playlist age (first/last added), tracks only in that playlist; plus how many tracks each pair shares | ✅ |
+| `compare_playlists(playlists?)` | one row per playlist: size, followers, hours, average duration, longest/shortest track, average popularity, genre diversity, release era (median, oldest, newest year), playlist age (first/last added), tracks only in that playlist; plus how many tracks each pair shares. With audio features: average energy, valence, danceability, acousticness and tempo per playlist, the audio coverage and which playlist leads each feature | ✅ |
 
 ### Building playlists (My Clusters + Cluster Results)
 
@@ -91,10 +92,23 @@ dashboards, data tools for everything else).
 
 ### Audio (Phase 4)
 
-Audio DNA, mood map, radar, feature distributions, correlations, extreme tracks, KMeans and
-the audio sections of the overview, playlist and comparison. Decided in Phase 4 with real
-data: most of it should be `collection_stats` and `find_tracks` with audio metrics (Claude
-charts), plus audio sections in `show_playlist`.
+Decided in Phase 4 with real data: most of the Audio DNA page is `collection_stats` and `find_tracks`
+with audio metrics (Claude charts), plus one tool for the page itself and audio sections in the
+dashboards (⏳). What covers each part of the original Audio DNA page:
+
+| Original | Section | Covered by |
+|---|---|---|
+| Audio DNA | coverage of tracks with features | the first line of `audio_profile`; every audio answer says "based on N of M tracks" |
+| Audio DNA | mood map (valence x energy), quadrants | `audio_profile` (counts and shares), `collection_stats(group_by="mood")`, `find_tracks(filters={mood})`; the scatter itself ⏳ dashboards |
+| Audio DNA | global fingerprint (radar of the means) | `audio_profile` (the Collection column; bars, a radar only for 2 or 3 profiles) |
+| Audio DNA | feature distributions | `collection_stats(group_by="<feature>_bin" / "tempo_bin")` (bins of 0.1 and 10 BPM; no log axis) |
+| Audio DNA | playlist radar comparison | `audio_profile` (one column per playlist, up to 8), `compare_playlists`, `collection_stats(group_by="playlist", metrics=["avg_energy", ...])` |
+| Audio DNA | correlations | `audio_profile` (the three strongest) |
+| Audio DNA | extreme tracks (most and least of a feature) | `find_tracks(sort="<feature>", ascending=...)` |
+| Audio DNA | the sentence describing the profile | `audio_profile` (last line before the chart hint) |
+| Playlist Detail / Overview | audio averages, radar, mood map, similar playlists | ⏳ audio sections in the dashboards (the helpers are ported in `analysis/playlist_detail.py`) |
+| Playlist Comparison | audio feature leaders | `compare_playlists` (the "Audio leaders" line) |
+| My Clusters | KMeans by audio similarity | ⏳ `group_tracks` mode "kmeans" |
 
 ### From the backlog ([TODO.md](TODO.md))
 
@@ -160,5 +174,5 @@ Mode (Alt7: 5, JC: 19).
      `organize_progress` / `reset_progress`.
 3. ✅ Write: `create_playlist`, `write_draft`, `add_tracks`, `remove_tracks`, `replace_versions`,
    `undo_last_write`, `confirm_write`, `export_tracks` (plan in [PLAN.md](PLAN.md)).
-4. Audio: `fetch_audio_features` ✅, KMeans mode, audio metrics in the data tools and dashboards.
+4. Audio: `fetch_audio_features` ✅, audio in the data tools (`audio_profile`, audio metrics, filters and sorts) ✅, KMeans mode and audio in the dashboards ⏳.
 5. Launch.

@@ -45,6 +45,12 @@ CHAPTERS: list[tuple[str, str, str, str]] = [
      'collection_stats(group_by="popularity_bin")',
      "Vertical bars of the popularity bins in order. Then call fun_facts(limit=14) and use the Mainstream meter fact to name "
      "the most popular and the rarest track."),
+    ("The sound of it",
+     "What does your collection sound like?",
+     "audio_profile()",
+     "Horizontal bars of the seven 0-1 features, then the moods as one stacked bar (Happy, Turbulent, Peaceful, Dark). "
+     "Title: the mood or feature that stands out. Skip it when the answer says there are no audio features yet "
+     "(offer fetch_audio_features at the very end of the tour, not now)."),
     ("Your playlists compared",
      "How do your playlists differ?",
      "compare_playlists()",

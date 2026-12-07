@@ -17,13 +17,14 @@ from dataclasses import dataclass
 import pandas as pd
 
 from tailorlist_mcp import dashboard, store
+from tailorlist_mcp.analysis import audio_dna
 from tailorlist_mcp.analysis import overview as ov
 from tailorlist_mcp.analysis.formatting import fmt_duration
 from tailorlist_mcp.analysis.genres import assign_family
 from tailorlist_mcp.queries import QueryError
 
 DEFAULT_LIMIT = 8
-MAX_LIMIT = 14
+MAX_LIMIT = 17
 
 #: Below these, a fact is not worth telling.
 MIN_DECADE_SHARE = 0.25
@@ -34,6 +35,8 @@ MIN_TRACKS = 5
 MIN_EVERYWHERE = 3
 MIN_ALBUM_TRACKS = 4
 MIN_SPAN_DAYS = 365
+MIN_AUDIO_COVERAGE = 0.5      # share of unique tracks with audio features
+MIN_AUDIO_TRACKS = 20
 
 
 @dataclass(frozen=True)
@@ -312,10 +315,65 @@ def one_album_love(c: Ctx) -> Fact | None:
                 None, f"find_tracks(filters={{\"album\": {_quoted(album)}}})")
 
 
+def _with_audio(c: Ctx) -> pd.DataFrame | None:
+    """Unique tracks that have audio features, or None when they are under half of the tracks or under 20."""
+    cols = [f for f in audio_dna.FEATURE_LABELS if f in c.uniq.columns]
+    have = c.uniq[c.uniq[cols].notna().any(axis=1)] if cols else c.uniq.iloc[0:0]
+    if len(have) < MIN_AUDIO_TRACKS or len(have) < MIN_AUDIO_COVERAGE * len(c.uniq):
+        return None
+    return have
+
+
+def your_mood(c: Ctx) -> Fact | None:
+    have = _with_audio(c)
+    if have is None:
+        return None
+    rated = have.dropna(subset=["valence", "energy"])
+    if rated.empty:
+        return None
+    stats = audio_dna.mood_summary(rated)
+    top = max(stats, key=lambda s: (s.count, -audio_dna.MOOD_NAMES.index(s.name)))
+    return Fact("Your mood",
+                f"{top.name} is your mood: {_pct(top.pct / 100)} of your songs ({_n(top.count)} of {_n(len(rated))}) "
+                "sit in that corner of the valence and energy map.",
+                "one stacked bar of the four moods, in the order Happy, Turbulent, Peaceful, Dark.",
+                'collection_stats(group_by="mood")')
+
+
+def fastest_and_slowest(c: Ctx) -> Fact | None:
+    have = _with_audio(c)
+    if have is None:
+        return None
+    tempo = have["tempo"].dropna()
+    if tempo.empty or tempo.max() == tempo.min():
+        return None
+    fast, slow = have.loc[tempo.idxmax()], have.loc[tempo.idxmin()]
+    return Fact("Fastest and slowest",
+                f"Your fastest song is {_song(fast)} ({tempo.max():.0f} BPM) and your slowest is {_song(slow)} "
+                f"({tempo.min():.0f} BPM).",
+                None, 'find_tracks(sort="tempo", limit=5)')
+
+
+def your_dance_floor(c: Ctx) -> Fact | None:
+    have = _with_audio(c)
+    if have is None:
+        return None
+    means = c.df[c.df["track_id"].isin(have["track_id"])].drop_duplicates(["playlist_name", "track_id"]) \
+        .groupby("playlist_name")["danceability"].mean().dropna()
+    if len(means) < 2:
+        return None
+    best = means.sort_values(ascending=False, kind="stable").index[0]
+    return Fact("Your dance floor",
+                f'"{best}" is your dance floor: its songs average {means[best]:.2f} in danceability, the highest of '
+                f"your {len(means)} playlists.",
+                "horizontal bar chart of the average danceability per playlist, the leader in green and the rest muted.",
+                'collection_stats(group_by="playlist", metrics=["avg_danceability"])')
+
+
 #: Told in this order.
 FACTS = [your_decade, listening_age, your_artist, long_tail, oldest_and_newest, hours_of_music,
          longest_and_shortest, mainstream_meter, busiest_month, loyal_since, everywhere_song, genre_mix,
-         time_traveller, one_album_love]
+         time_traveller, one_album_love, your_mood, fastest_and_slowest, your_dance_floor]
 
 
 # ---------------------------------------------------------------- the tool

@@ -142,3 +142,10 @@ def test_audio_suggestion_and_health_block_until_asked(messy):
     store.save_audio(messy, [{"track_id": t, "status": "missing"} for t in ("t1", "t2")], 10**10)
     assert menu._audio(messy, []) is None
     assert health.audio_not_fetched(messy) == (0, [])
+
+
+def test_menu_lists_the_audio_profile_and_an_audio_example():
+    text = menu.menu_text()
+    assert "The sound of your collection" in text and "calm songs from the 90s" in text
+    assert "audio_profile" in menu.menu_tools()
+    assert "The sound of your collection" in menu.start_prompt()

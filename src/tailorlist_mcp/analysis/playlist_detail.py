@@ -2,17 +2,19 @@
 
 Pure functions that turn the collection DataFrame into everything the page shows for one
 selected playlist: header KPIs, track highlights, averages, top artists, era breakdown, top
-genres, growth over time and the full track table. Duplicates and versions live in
-analysis.duplicates. Ported from the Streamlit app's core/playlist_detail.py without the audio
-sections (audio averages, radar, mood map, similar playlists: Phase 4).
+genres, mood map, growth over time, similar playlists and the full track table. Duplicates and versions live in
+analysis.duplicates. Ported from the Streamlit app's core/playlist_detail.py.
 
 Conventions shared by every function:
   - The collection frame (df) has one row per (track, playlist) pair. Expected columns (all
     optional unless a function says otherwise): track_id, track_name, artist_name (primary
     artist), artist_display, playlist_name, popularity_raw (0-100), release_year, decade,
-    duration_raw, added_at (date-like), artist_genres (comma-separated tags).
+    duration_raw, added_at (date-like), artist_genres (comma-separated tags) and the audio
+    features energy, acousticness, valence, danceability, speechiness, instrumentalness,
+    liveness, tempo.
   - The playlist frame (pl_df) is the rows of one playlist as returned by playlist_tracks,
     where duration_raw is in MINUTES (the collection holds milliseconds).
+  - af_avg is the per-playlist mean of the audio features (see playlist_audio_averages).
   - Inputs are never mutated. Nothing reads the clock or the session.
   - Missing columns give None / an empty DataFrame as documented on each function.
 """
@@ -21,9 +23,21 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from tailorlist_mcp.analysis.formatting import fmt_duration
+
+#: Audio feature columns averaged per playlist, in this order (only those present are used).
+AUDIO_FEATURE_COLUMNS = ["energy", "acousticness", "valence", "danceability",
+                         "speechiness", "instrumentalness", "liveness", "tempo"]
+
+#: Features used to measure distance between playlists.
+SIMILARITY_FEATURES = ["energy", "acousticness", "valence", "danceability", "instrumentalness", "tempo"]
+
+#: Tempo range (BPM) mapped to 0-1 for radar charts and distances: (tempo - 60) / (200 - 60).
+TEMPO_MIN_BPM = 60
+TEMPO_MAX_BPM = 200
 
 # ---------------------------------------------------------------------------
 # Result types
@@ -101,6 +115,33 @@ class TopArtists:
 
 
 @dataclass(frozen=True)
+class AudioComparison:
+    """A playlist's audio averages next to the global ones.
+
+    Attributes:
+        playlist: the playlist's row of af_avg (Series indexed by playlist_name and features),
+            or None when af_avg is empty or lacks the playlist.
+        global_avg: mean of every numeric column of af_avg over all playlists (equal weight
+            per playlist), or None under the same condition.
+    """
+    playlist: pd.Series | None
+    global_avg: pd.Series | None
+
+
+@dataclass(frozen=True)
+class RadarProfile:
+    """Values for the Audio DNA radar chart.
+
+    Attributes:
+        features: radar axes (CLUSTER_FEATURES present in af_avg).
+        playlist_values, global_values: one value per axis; tempo is normalized to 0-1.
+    """
+    features: list[str]
+    playlist_values: list[float]
+    global_values: list[float]
+
+
+@dataclass(frozen=True)
 class PeakMonth:
     """The month with the most additions.
 
@@ -118,6 +159,22 @@ class PeakMonth:
 # Collection-level derivations
 # ---------------------------------------------------------------------------
 
+
+
+def playlist_audio_averages(df: pd.DataFrame) -> pd.DataFrame:
+    """Mean audio features per playlist.
+
+    Args:
+        df: all (track, playlist) rows; needs playlist_name. Uses AUDIO_FEATURE_COLUMNS that exist.
+    Returns:
+        DataFrame [playlist_name, <features present>], one row per playlist, means over all
+        its rows (a track repeated within a playlist counts each time). Empty DataFrame
+        (no columns) when df has none of the features.
+    """
+    cols = [c for c in AUDIO_FEATURE_COLUMNS if c in df.columns]
+    if not cols:
+        return pd.DataFrame()
+    return df.groupby("playlist_name")[cols].mean().reset_index()
 
 
 def playlist_meta(df: pd.DataFrame, uc_playlists: list[dict]) -> pd.DataFrame:
@@ -140,6 +197,21 @@ def playlist_meta(df: pd.DataFrame, uc_playlists: list[dict]) -> pd.DataFrame:
 
 
 
+def add_speechiness_log(af_avg: pd.DataFrame) -> pd.DataFrame:
+    """Add speechiness_log = log1p(speechiness), the transform CLUSTER_FEATURES expects.
+
+    Args:
+        af_avg: per-playlist averages (see playlist_audio_averages).
+    Returns:
+        A copy with the extra column when af_avg is non-empty, has speechiness and has no
+        speechiness_log yet (an existing one is never overwritten); otherwise af_avg itself.
+    """
+    if not af_avg.empty and "speechiness" in af_avg.columns and "speechiness_log" not in af_avg.columns:
+        af_avg = af_avg.copy()
+        af_avg["speechiness_log"] = np.log1p(af_avg["speechiness"])
+    return af_avg
+
+
 def playlist_tracks(df: pd.DataFrame, playlist: str) -> pd.DataFrame:
     """Rows of one playlist with duration converted to minutes.
 
@@ -160,6 +232,51 @@ def playlist_tracks(df: pd.DataFrame, playlist: str) -> pd.DataFrame:
 
 
 
+
+
+def compare_audio(af_avg: pd.DataFrame, playlist: str) -> AudioComparison:
+    """Pick a playlist's audio averages and the global averages.
+
+    Args:
+        af_avg: per-playlist averages (see playlist_audio_averages, optionally with
+            speechiness_log from add_speechiness_log).
+        playlist: exact playlist name.
+    Returns:
+        AudioComparison; both fields are None when af_avg is empty or does not contain the playlist.
+    """
+    if not af_avg.empty and playlist in af_avg["playlist_name"].values:
+        return AudioComparison(
+            af_avg[af_avg["playlist_name"] == playlist].iloc[0],
+            af_avg.mean(numeric_only=True),
+        )
+    return AudioComparison(None, None)
+
+
+def normalize_tempo(bpm: float) -> float:
+    """Map tempo in BPM to roughly 0-1 using the 60-200 BPM range: (bpm - 60) / 140."""
+    return (bpm - TEMPO_MIN_BPM) / (TEMPO_MAX_BPM - TEMPO_MIN_BPM)
+
+
+def radar_profile(af_avg: pd.DataFrame, audio: AudioComparison, features: list[str]) -> RadarProfile | None:
+    """Values for the playlist-vs-global radar chart.
+
+    Args:
+        af_avg: per-playlist averages (decides which features are available).
+        audio: result of compare_audio for the selected playlist.
+        features: wanted radar axes (e.g. CLUSTER_FEATURES); those missing from af_avg are dropped.
+    Returns:
+        RadarProfile with tempo normalized by normalize_tempo, or None when the playlist has
+        no audio data (audio fields None, no feature available, or all its values NaN).
+    """
+    available = [f for f in features if f in af_avg.columns] if not af_avg.empty else []
+    if audio.playlist is None or audio.global_avg is None or not available \
+            or audio.playlist[available].isna().all():
+        return None
+    return RadarProfile(
+        available,
+        [audio.playlist[f] if f != "tempo" else normalize_tempo(audio.playlist[f]) for f in available],
+        [audio.global_avg[f] if f != "tempo" else normalize_tempo(audio.global_avg[f]) for f in available],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +454,26 @@ def top_genres(pl_df: pd.DataFrame, n: int = 15) -> pd.DataFrame:
 
 
 
+def mood_map_available(pl_df: pd.DataFrame) -> bool:
+    """Whether both energy and valence exist, i.e. the mood map can be drawn."""
+    return "energy" in pl_df.columns and "valence" in pl_df.columns
+
+
+def mood_map_points(pl_df: pd.DataFrame) -> pd.DataFrame:
+    """Per-track points for the energy-vs-valence scatter.
+
+    Args:
+        pl_df: the playlist's rows; needs track_name and artist_display. Uses energy, valence
+            and popularity_raw when present.
+    Returns:
+        DataFrame [track_name, artist_display, energy?, valence?, popularity_raw?] without rows
+        that have any missing value among those columns. Check mood_map_available first.
+    """
+    audio = [c for c in ["energy", "valence"] if c in pl_df.columns]
+    extra = ["popularity_raw"] if "popularity_raw" in pl_df.columns else []
+    return pl_df[["track_name", "artist_display"] + audio + extra].dropna()
+
+
 # ---------------------------------------------------------------------------
 # Growth over time
 # ---------------------------------------------------------------------------
@@ -409,6 +546,58 @@ def single_session_date(pl_df: pd.DataFrame) -> str | None:
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# Similar playlists
+# ---------------------------------------------------------------------------
+
+def similarity_features(af_avg: pd.DataFrame) -> list[str]:
+    """SIMILARITY_FEATURES present in af_avg (empty list means similarity cannot be computed)."""
+    return [f for f in SIMILARITY_FEATURES if f in af_avg.columns]
+
+
+def similar_playlists(af_avg: pd.DataFrame, selected: str, n: int = 5) -> pd.DataFrame:
+    """The n playlists closest to the selected one by Euclidean distance of audio averages.
+
+    Tempo is normalized to 0-1 first (normalize_tempo) so it does not dominate.
+
+    Args:
+        af_avg: per-playlist averages; must contain the selected playlist (else IndexError).
+        selected: exact playlist name.
+        n: how many playlists to keep.
+    Returns:
+        The other playlists' af_avg rows (tempo normalized) plus a "distance" column, nearest
+        first, fresh index. Empty DataFrame (no columns) when no similarity feature exists.
+    """
+    avail = similarity_features(af_avg)
+    if not avail:
+        return pd.DataFrame()
+    af_norm = af_avg.copy()
+    if "tempo" in af_norm.columns:
+        af_norm["tempo"] = (af_norm["tempo"] - TEMPO_MIN_BPM) / (TEMPO_MAX_BPM - TEMPO_MIN_BPM)
+    selected_vec = af_norm[af_norm["playlist_name"] == selected][avail].values[0]
+    others = af_norm[af_norm["playlist_name"] != selected].copy()
+    others["distance"] = others[avail].apply(
+        lambda row: np.sqrt(np.sum((row.values - selected_vec) ** 2)), axis=1
+    )
+    return others.sort_values("distance").head(n).reset_index(drop=True)
+
+
+def with_similarity_pct(similar: pd.DataFrame) -> pd.DataFrame:
+    """Turn distances into a 0-100 similarity percentage and drop rows that round to 0.
+
+    Args:
+        similar: output of similar_playlists (has "distance").
+    Returns:
+        A copy with "similarity_pct" = (1 - distance / max distance) * 100, keeping only rows
+        whose percentage rounds above 0, with a fresh index. The farthest playlist therefore
+        always drops out, and if all distances are equal (max 0) everything drops out.
+    """
+    out = similar.copy()
+    max_dist = out["distance"].max()
+    out["similarity_pct"] = (1 - out["distance"] / max_dist) * 100
+    return out[out["similarity_pct"].round() > 0].reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
 # Tailorlist MCP
 
 > Status: phases 1 to 3 work: reading your playlists, analysis, dashboards, grouping tracks into
-> draft playlists, and writing to Spotify. Phase 4 has started: audio features from ReccoBeats can be
-> fetched (`fetch_audio_features`); using them (grouping by sound, audio charts) is not available yet.
+> draft playlists, and writing to Spotify. Phase 4 is under way: audio features from ReccoBeats can be
+> fetched (`fetch_audio_features`) and the data tools use them (`audio_profile`, audio metrics,
+> filters and sorts); grouping by sound and audio sections in the dashboards are not available yet.
 > A packaged install is phase 5. Install is from source.
 
 An MCP server that lets Claude read, analyze and reorganize **your own** Spotify library:
@@ -61,7 +62,8 @@ Available now, grouped by what they do:
   library right now), `library_health` (everything that is off, in one report),
   `get_playlist_tracks`, `collection_stats`, `find_tracks`, `find_duplicates`, `find_orphans`
   (Liked Songs in no playlist, with a suggested playlist for each), `find_replaced_tracks`,
-  `compare_playlists`, `fun_facts` (ready-made curiosities), `tour` (a guided story of the
+  `compare_playlists`, `audio_profile` (the sound of the collection: energy, mood, tempo, per playlist),
+  `fun_facts` (ready-made curiosities), `tour` (a guided story of the
   collection in charts; also a prompt), `explain`
 - **Building playlists (drafts):** `group_tracks`, `assign_tracks` (groups by mood or occasion:
   Claude places the tracks in batches), `merge_playlists`, `split_playlist`,

@@ -30,6 +30,13 @@ from tailorlist_mcp.analysis import duplicates
 LEADER_FEATURES = ["energy", "acousticness", "valence", "danceability",
                    "speechiness", "instrumentalness", "liveness"]
 
+#: What each leader is called ("the playlist with the highest energy is the Most Energetic"), as on the original page.
+LEADER_LABELS = {
+    "energy": "Most Energetic", "acousticness": "Most Acoustic", "valence": "Happiest",
+    "danceability": "Most Danceable", "speechiness": "Most Speechy",
+    "instrumentalness": "Most Instrumental", "liveness": "Most Live",
+}
+
 MS_PER_MINUTE = 60000
 
 

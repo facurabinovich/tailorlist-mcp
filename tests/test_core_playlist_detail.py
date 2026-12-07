@@ -1,4 +1,4 @@
-"""Port of the original core.playlist_detail tests (audio sections left out). Characterization of playlist_detail on a small fixed frame (values verified against the
+"""Port of the original core.playlist_detail tests. Characterization of playlist_detail on a small fixed frame (values verified against the
 pre-T20 inline logic of pages/2_Playlist_Detail.py; see tests/test_playlist_detail.py for the
 broader scenarios)."""
 import numpy as np
@@ -205,3 +205,104 @@ def test_header_kpis_ignores_rows_without_a_date_in_an_object_column():
     k = pdc.header_kpis(df, 0)
     assert (k.first_added, k.last_added) == ("Feb 2024", "May 03, 2024")
     assert pdc.header_kpis(df.assign(added_at=pd.Series([None] * 3, dtype=object)), 0).first_added == "N/A"
+
+
+def test_playlist_audio_averages(df):
+    af = pdc.playlist_audio_averages(df)
+    assert af["playlist_name"].tolist() == ["P1", "P2"]
+    assert af.columns.tolist() == ["playlist_name", "energy", "acousticness", "valence", "danceability",
+                                   "speechiness", "instrumentalness", "tempo"]
+    assert af.loc[0, "energy"] == pytest.approx(0.6)       # NaN ignored: (0.8+0.6+0.4)/3
+    assert af.loc[0, "tempo"] == pytest.approx(120.0)
+
+
+def test_playlist_audio_averages_without_features_is_empty(df):
+    assert pdc.playlist_audio_averages(df[["track_id", "playlist_name"]]).empty
+
+
+def test_add_speechiness_log(df):
+    af = pdc.playlist_audio_averages(df)
+    out = pdc.add_speechiness_log(af)
+    assert "speechiness_log" not in af.columns            # input untouched
+    assert out["speechiness_log"].tolist() == pytest.approx(np.log1p(af["speechiness"]).tolist())
+    assert pdc.add_speechiness_log(out) is out            # existing column -> returned as is
+    empty = pd.DataFrame()
+    assert pdc.add_speechiness_log(empty) is empty
+
+
+def test_compare_audio_and_radar(df):
+    af = pdc.add_speechiness_log(pdc.playlist_audio_averages(df))
+    audio = pdc.compare_audio(af, "P1")
+    assert audio.playlist["energy"] == pytest.approx(0.6)
+    assert audio.global_avg["energy"] == pytest.approx((0.6 + 0.25) / 2)
+    radar = pdc.radar_profile(af, audio, ["energy", "tempo", "missing_feature"])
+    assert radar.features == ["energy", "tempo"]
+    assert radar.playlist_values[1] == pytest.approx((120 - 60) / 140)
+    assert radar.global_values[1] == pytest.approx(((120 + 90) / 2 - 60) / 140)
+
+
+def test_compare_audio_unknown_playlist_or_empty(df):
+    af = pdc.playlist_audio_averages(df)
+    for audio in (pdc.compare_audio(af, "nope"), pdc.compare_audio(pd.DataFrame(), "P1")):
+        assert audio.playlist is None and audio.global_avg is None
+        assert pdc.radar_profile(af, audio, ["energy"]) is None
+
+
+def test_radar_profile_none_without_features_or_all_nan(df):
+    af = pdc.playlist_audio_averages(df)
+    audio = pdc.compare_audio(af, "P1")
+    assert pdc.radar_profile(af, audio, ["not_there"]) is None
+    af_nan = af.copy()
+    af_nan.loc[0, ["energy", "valence"]] = np.nan
+    assert pdc.radar_profile(af_nan, pdc.compare_audio(af_nan, "P1"), ["energy", "valence"]) is None
+
+
+def test_mood_map(p1):
+    assert pdc.mood_map_available(p1)
+    assert not pdc.mood_map_available(p1.drop(columns="energy"))
+    pts = pdc.mood_map_points(p1)
+    assert pts.columns.tolist() == ["track_name", "artist_display", "energy", "valence", "popularity_raw"]
+    assert pts["track_name"].tolist() == ["A", "B", "C"]         # D has NaN energy
+    assert pdc.mood_map_points(p1.drop(columns="popularity_raw")).columns.tolist() == [
+        "track_name", "artist_display", "energy", "valence"]
+
+
+def test_similar_playlists_and_pct():
+    af = pd.DataFrame({
+        "playlist_name": ["A", "B", "C", "D"],
+        "energy":        [0.5, 0.5, 0.9, 0.5],
+        "tempo":         [130.0, 130.0, 130.0, 130.0],
+    })
+    s = pdc.similar_playlists(af, "A", 2)
+    assert s["playlist_name"].tolist() == ["B", "D"] or s["playlist_name"].tolist() == ["D", "B"]
+    assert s["distance"].tolist() == pytest.approx([0.0, 0.0])
+    s3 = pdc.similar_playlists(af, "A")
+    assert s3["playlist_name"].iloc[-1] == "C"
+    assert s3["distance"].iloc[-1] == pytest.approx(0.4)
+    assert (s3["tempo"] == 0.5).all()                                  # tempo normalized
+    pct = pdc.with_similarity_pct(s3)
+    assert sorted(pct["playlist_name"]) == ["B", "D"]                  # farthest (C) rounds to 0 and drops
+    assert pct["similarity_pct"].tolist() == pytest.approx([100.0, 100.0])
+
+
+def test_with_similarity_pct_drops_farthest():
+    sim = pd.DataFrame({"playlist_name": ["B", "C", "D"], "distance": [0.1, 0.2, 0.4]})
+    out = pdc.with_similarity_pct(sim)
+    assert out["playlist_name"].tolist() == ["B", "C"]
+    assert out["similarity_pct"].tolist() == pytest.approx([75.0, 50.0])
+    assert out.index.tolist() == [0, 1]
+
+
+def test_with_similarity_pct_all_equal_distances_gives_empty():
+    sim = pd.DataFrame({"playlist_name": ["B"], "distance": [0.0]})
+    assert pdc.with_similarity_pct(sim).empty
+
+
+def test_similarity_features_and_no_feature_case():
+    af = pd.DataFrame({"playlist_name": ["A", "B"], "speechiness": [0.1, 0.2]})
+    assert pdc.similarity_features(af) == []
+    assert pdc.similar_playlists(af, "A").empty
+
+
+def test_normalize_tempo():
+    assert pdc.normalize_tempo(60) == 0 and pdc.normalize_tempo(200) == 1

@@ -17,7 +17,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
-from tailorlist_mcp import (__version__, audio_fill, browser, collection, corrections, dashboard, demo, drafts, export, facts,
+from tailorlist_mcp import (__version__, audio, audio_fill, browser, collection, corrections, dashboard, demo, drafts, export, facts,
                             genre_fill, glossary, health, menu, merge_split, orphans, progress, semantic, years, queries,
                             settings, setup_guide, store, theme,
                             write)
@@ -400,7 +400,8 @@ def edit_draft(draft: str, changes: list[drafts.Change]) -> CallToolResult:
           when written); skip_unmatched {} (marks the unmatched tracks without data as done, so they
           leave the pool); reopen {group} (a done group counts as not done).
           `tracks` picks tracks by artist, text (in the name), genre, genre_family, decade, year_from/to,
-          popularity, track_ids, reason (unmatched only) or all=true. Group names accept a unique part.
+          popularity, audio (feature ranges), mood, has_audio, track_ids, reason (unmatched only) or all=true.
+          Group names accept a unique part.
     """
     with closing(store.connect()) as conn:
         try:
@@ -520,7 +521,7 @@ TOUR_SCRIPT = tour_script.tour_text()
 
 
 @mcp.prompt(name="tour", title="A tour of your collection",
-            description="A guided tour of your Spotify collection in 6 to 8 charts, ending with things worth doing next.")
+            description="A guided tour of your Spotify collection in 6 to 9 charts, ending with things worth doing next.")
 def tour_prompt() -> str:
     return TOUR_SCRIPT
 
@@ -668,10 +669,12 @@ def collection_stats(
 
     Args:
         group_by: decade, year, artist (primary), album, genre (exact tags), genre_family,
-            playlist, month_added or popularity_bin (steps of 5).
+            playlist, month_added or popularity_bin (steps of 5). Audio: mood, tempo_bin,
+            <feature>_bin (energy_bin, valence_bin...).
         split_by: optional second dimension from the same list; one row per group x split value.
         metrics: any of unique_tracks, entries, hours, avg_popularity, share (% of the selection's
-            unique tracks). Default: unique_tracks and share.
+            unique tracks). Default: unique_tracks and share. Audio: avg_<feature> (avg_energy,
+            avg_valence, avg_tempo...), with_audio.
         filters: narrow the tracks first (same filters as find_tracks).
         limit: groups to return, biggest first (default 50, max 500). Time dimensions and
             popularity bins are returned in order.
@@ -693,14 +696,30 @@ def find_tracks(
 
     Args:
         filters: playlists, artist, album, genre (exact tag), genre_family, decade, year_from/to,
-            popularity_min/max, added_from/to, duration_min/max (minutes), text (in the name).
+            popularity_min/max, added_from/to, duration_min/max (minutes), text (in the name),
+            audio (feature ranges), mood, has_audio.
         sort: popularity, year, year_gap (tracks dated earlier than their album, e.g. saved from a
-            compilation, biggest gap first; needs fill_years), added, duration, name or artist. Default order is descending
-            (ascending for name and artist) unless `ascending` says otherwise.
+            compilation, biggest gap first; needs fill_years), added, duration, name, artist, or an audio
+            feature (energy, valence, tempo...: ascending=true gives the least of it). Default order is
+            descending (ascending for name and artist) unless `ascending` says otherwise.
         limit: rows to return (default 50, max 500).
         include_links: add each track's Spotify link (longer output).
     """
     return _answer(queries.find_tracks, filters, sort, ascending, limit, include_links)
+
+
+@mcp.tool()
+def audio_profile(playlists: list[str] | None = None) -> str:
+    """The sound of the collection in one answer (the Audio DNA page): how many tracks have audio
+    features, the average of each feature for the collection and for its largest playlists (up to 8),
+    the mood split (Happy, Turbulent, Peaceful, Dark), the strongest relations between features and a
+    sentence in words. Needs fetch_audio_features; numbers cover only the tracks that have features.
+    A data tool: draw charts from it yourself.
+
+    Args:
+        playlists: names, IDs or links; default all loaded playlists.
+    """
+    return _answer(audio.audio_profile, playlists)
 
 
 @mcp.tool()
@@ -749,8 +768,8 @@ def library_health(playlists: list[str] | None = None) -> str:
 def explain(term: str = "") -> str:
     """What a Tailorlist number or term means: unique tracks vs. entries, popularity, release year,
     top decade, median era, listening age, playlist growth, genres, genre families (with their
-    keywords), genre diversity, duplicates vs. different versions, replaced versions, organized.
-    Call it before explaining a metric to the user.
+    keywords), genre diversity, duplicates vs. different versions, replaced versions, organized, audio
+    features, mood, audio coverage. Call it before explaining a metric to the user.
 
     Args:
         term: a term or part of one ("listening age", "families"); "all" for every definition;
@@ -774,20 +793,21 @@ def fun_facts(playlists: list[str] | None = None, limit: int = facts.DEFAULT_LIM
     """Ready-made curiosities about the loaded playlists (or only the ones given): your decade, your
     artist, listening age, oldest and newest song, hours of music, longest track, mainstream meter,
     busiest month, the song in the most playlists, genre mix, the playlist that spans the most years,
-    the album you love most. Each comes with the real numbers, a chart hint and the call that digs
+    the album you love most, and with audio features your mood, fastest and slowest song and your
+    dance floor. Each comes with the real numbers, a chart hint and the call that digs
     deeper. Reads the cache only.
 
     Args:
         playlists: names, IDs or links; default all loaded playlists.
-        limit: facts to return (default 8, max 14).
+        limit: facts to return (default 8, max 17).
     """
     return _answer(facts.fun_facts, playlists, limit)
 
 
 @mcp.tool()
 def tour() -> str:
-    """A guided tour of the user's collection: the script of 6 to 8 chapters (size, decades, artists,
-    genres, growth, popularity, playlists compared, curiosities), each with the tool call to make and
+    """A guided tour of the user's collection: the script of 6 to 9 chapters (size, decades, artists,
+    genres, growth, popularity, the sound of it, playlists compared, curiosities), each with the tool call to make and
     the chart to draw. Call it when the user asks for a tour, a story or a visual summary of their library.
     """
     return TOUR_SCRIPT
@@ -826,7 +846,9 @@ def compare_playlists(playlists: list[str] | None = None) -> str:
     """One row per playlist (or only the ones given): size, followers, hours, average, shortest and
     longest duration, average popularity, genre diversity, release era (median, oldest, newest year),
     first and last added, and the unique tracks that are in no other playlist; then how many tracks
-    each pair of playlists shares. A data tool: draw charts from it yourself.
+    each pair of playlists shares. With audio features, also each playlist's average energy, valence,
+    danceability, acousticness and tempo, and which playlist leads each feature. A data tool: draw
+    charts from it yourself.
 
     Args:
         playlists: names, IDs or links; default all loaded playlists.

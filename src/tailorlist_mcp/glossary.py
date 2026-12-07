@@ -37,12 +37,27 @@ TERMS: dict[str, tuple[tuple[str, ...], str]] = {
         "album's release date. Live, demo and acoustic takes always keep their album year (they are other "
         "recordings). find_tracks shows \"Album year\" when the two differ; sort=\"year_gap\" lists those tracks. "
         "Decades, median era and listening age all use this year."),
-    "audio features": (("audio", "sound", "energy", "mood", "tempo", "reccobeats"),
-        "Audio features: numbers that describe how a track sounds (energy, valence or mood, danceability, "
-        "acousticness, tempo and more). Spotify no longer shares them, so Tailorlist gets them from ReccoBeats "
-        "(free, no account; fetch_audio_features sends the track IDs there, in the background, about 2 minutes "
-        "per 3,000 tracks). Not every track is in ReccoBeats: the coverage is reported after each run, and "
-        "tracks without features are left out of any sound-based analysis."),
+    "audio features": (("audio", "sound", "energy", "valence", "danceability", "acousticness", "instrumentalness",
+                        "liveness", "speechiness", "loudness", "tempo", "bpm", "key", "mode", "reccobeats"),
+        "Audio features: nine numbers that describe how a track sounds. Seven are on a 0 to 1 scale. Energy: "
+        "intensity and activity (death metal high, a Bach prelude low). Valence: musical positiveness (high = "
+        "happy, cheerful; low = sad, angry, tense). Danceability: how suited it is for dancing (tempo, rhythm "
+        "stability, beat strength). Acousticness: confidence that it is acoustic. Instrumentalness: probability "
+        "of no vocals (it measures the absence of a voice, not instruments; above 0.5 is instrumental). "
+        "Liveness: presence of an audience (above 0.8 suggests a live recording). Speechiness: spoken words "
+        "(above 0.66 probably all speech, 0.33 to 0.66 rap-like, below 0.33 music). Loudness is the overall "
+        "level in dB (about -60 to 0) and tempo is in beats per minute (BPM). Key (0 to 11, C = 0) and mode "
+        "(1 major, 0 minor) are kept too. They come from ReccoBeats: fetch_audio_features gets them."),
+    "mood": (("quadrant", "happy", "turbulent", "peaceful", "dark", "mood map", "valence and energy"),
+        "Mood: each track falls in one of four quadrants of valence (x) by energy (y), cut at 0.5 (a value equal "
+        "to 0.5 counts as high). Happy: high valence, high energy. Turbulent: low valence, high energy. "
+        "Peaceful: high valence, low energy. Dark: low valence, low energy. Use filters.mood or "
+        "collection_stats group_by=\"mood\"."),
+    "audio coverage": (("coverage", "fetch_audio_features", "without audio", "no audio"),
+        "Audio coverage: not every track is in ReccoBeats (free, no account; Spotify no longer shares audio "
+        "features). fetch_audio_features sends the track IDs there, in the background, about 2 minutes per 3,000 "
+        "tracks, and reports the coverage after each run. Tracks without features are left out of any "
+        "sound-based number, and every audio answer says how many tracks it is based on."),
     "top decade": (("median era", "era", "listening span", "span"),
         "Top decade: the decade with the most unique tracks. Median era: the median release year of unique "
         "tracks. Listening span: newest minus oldest release year."),
@@ -94,6 +109,8 @@ def _chart_style() -> str:
         "y-axes, never 3D.\n"
         "- Marks: bars with 4px rounded ends and a 2px gap; lines 2px; a legend when there are 2 or more series; write "
         "the value on each bar when there are 12 bars or fewer.\n"
+        "- Audio profiles: horizontal bars of the 0-1 features; a radar only to compare 2 or 3 profiles. Mood: one "
+        "stacked bar of the four quadrants, in the order Happy, Turbulent, Peaceful, Dark.\n"
         "- Words: the title says the finding (\"Half your library is from the 2000s\"), a small caption says the scope "
         "(which playlists, how many tracks). Text is never painted in a series colour.\n"
         f"- Signature: bottom right, small: \"Tailorlist\" followed by a dot in {theme.BRAND}.\n"

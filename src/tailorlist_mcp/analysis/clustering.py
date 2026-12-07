@@ -16,6 +16,7 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import StandardScaler
 
+from tailorlist_mcp.analysis.audio_dna import verbose_description  # noqa: F401  (re-exported: it lives in audio_dna so callers need no scikit-learn)
 from tailorlist_mcp.config import CLUSTER_FEATURES
 
 
@@ -156,61 +157,6 @@ def make_cluster_names(centroids_raw: pd.DataFrame, k: int) -> ClusterNames:
             {i: f"Playlist {i + 1}" for i in range(k)},
             {i: names[i] for i in range(k)},
         )
-
-
-def verbose_description(energy: float, valence: float, danceability: float,
-                        acousticness: float = 0, tempo: float = 0) -> str:
-    """Turn audio-feature values into one human-readable sentence.
-
-    Inputs are Spotify-style values: energy, valence, danceability and acousticness in
-    0..1, tempo in BPM. Example output: "Songs that are high energy, electric, happy and
-    uplifting and very danceable." Thresholds: energy > 0.65 high / < 0.45 low;
-    acousticness > 0.5 acoustic; valence > 0.6 happy / < 0.4 dark; danceability > 0.65
-    very danceable / < 0.4 not particularly danceable; tempo > 130 fast / < 90 slow.
-    """
-    parts = []
-
-    # Energy
-    if energy > 0.65:
-        parts.append("high energy")
-    elif energy < 0.45:
-        parts.append("low energy")
-    else:
-        parts.append("mid energy")
-
-    # Acousticness
-    if acousticness > 0.5:
-        parts.append("acoustic")
-    else:
-        parts.append("electric")
-
-    # Valence
-    if valence > 0.6:
-        parts.append("happy and uplifting")
-    elif valence < 0.4:
-        parts.append("dark and melancholic")
-    else:
-        parts.append("emotionally neutral")
-
-    # Danceability
-    if danceability > 0.65:
-        parts.append("very danceable")
-    elif danceability < 0.4:
-        parts.append("not particularly danceable")
-
-    # Tempo
-    if tempo > 130:
-        parts.append("fast tempo")
-    elif tempo < 90:
-        parts.append("slow tempo")
-
-    if not parts:
-        return "Mixed audio profile."
-
-    # Build sentence
-    return "Songs that are " + ", ".join(parts[:-1]) + (
-        f" and {parts[-1]}." if len(parts) > 1 else f"{parts[0]}."
-    )
 
 
 def kmeans_cluster(df: pd.DataFrame, k: int) -> KMeansResult:
