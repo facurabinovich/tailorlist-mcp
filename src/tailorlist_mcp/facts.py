@@ -24,7 +24,7 @@ from tailorlist_mcp.analysis.genres import assign_family
 from tailorlist_mcp.queries import QueryError
 
 DEFAULT_LIMIT = 8
-MAX_LIMIT = 17
+MAX_LIMIT = 21
 
 #: Below these, a fact is not worth telling.
 MIN_DECADE_SHARE = 0.25
@@ -37,6 +37,9 @@ MIN_ALBUM_TRACKS = 4
 MIN_SPAN_DAYS = 365
 MIN_AUDIO_COVERAGE = 0.5      # share of unique tracks with audio features
 MIN_AUDIO_TRACKS = 20
+MIN_TOP_PLAYS = 5             # listening history: a "most played" song needs this many plays
+MIN_SKIP_STARTS = 10          # a "most skipped" song needs this many starts
+MIN_SKIP_RATE = 0.5
 
 
 @dataclass(frozen=True)
@@ -49,11 +52,20 @@ class Fact:
 
 
 @dataclass
+class History:
+    played: pd.DataFrame          # listening.played_frame of the whole history: one row per played track ID
+    track_plays: pd.Series        # loaded track ID -> plays (only tracks with any)
+    years: pd.DataFrame           # per year (index): plays, hours
+    first: str                    # first day of the history (YYYY-MM-DD)
+
+
+@dataclass
 class Ctx:
     df: pd.DataFrame              # one row per playlist entry
     uniq: pd.DataFrame            # one row per unique track
     shared: pd.DataFrame          # entries counted for "in how many playlists" (no Liked Songs unless named)
     year: int                     # "now", for the listening age
+    history: History | None = None   # the imported listening history, None without one
 
 
 def _n(value) -> str:
@@ -370,10 +382,71 @@ def your_dance_floor(c: Ctx) -> Fact | None:
                 'collection_stats(group_by="playlist", metrics=["avg_danceability"])')
 
 
+def most_played_song(c: Ctx) -> Fact | None:
+    h = c.history
+    if h is None or h.played.empty:
+        return None
+    top = h.played.sort_values(["plays", "minutes"], ascending=False, kind="stable").iloc[0]
+    if top["plays"] < MIN_TOP_PLAYS:
+        return None
+    return Fact("Your most played song",
+                f"{_song(pd.Series({'track_name': top['name'], 'artist_display': top['artist']}))} is your most played song: "
+                f"{_n(top['plays'])} plays since {h.first[:4]}, about {top['minutes'] / 60:.0f} hours.",
+                "horizontal bar chart of your top 10 songs by plays, the first in green and the rest muted.",
+                'listening_history(view="top_tracks", limit=10)', strong=True)
+
+
+def never_played_share(c: Ctx) -> Fact | None:
+    h = c.history
+    if h is None or len(c.uniq) < MIN_TRACKS:
+        return None
+    plays = c.uniq["track_id"].map(h.track_plays).fillna(0)
+    never = int((plays == 0).sum())
+    if not never:
+        return None
+    share = never / len(plays)
+    lead = (f"Only {_n(never)} of your {_n(len(plays))} saved songs" if share < 0.01
+            else f"{_pct(share)} of your saved songs ({_n(never)} of {_n(len(plays))})")
+    return Fact("Saved, never played",
+                f"{lead} {'has' if never == 1 and share < 0.01 else 'have'} no play of 30 s or more in your listening history "
+                f"since {h.first[:4]}.",
+                "horizontal bar chart of the never-played share per playlist, sorted from most to least.",
+                'listening_history(view="never_played")', strong=never / len(plays) >= 0.25)
+
+
+def most_skipped(c: Ctx) -> Fact | None:
+    h = c.history
+    if h is None:
+        return None
+    rated = h.played[(h.played["starts"] >= MIN_SKIP_STARTS) & h.played["skip_rate"].notna()]
+    if rated.empty:
+        return None
+    top = rated.sort_values(["skip_rate", "starts"], ascending=False, kind="stable").iloc[0]
+    if top["skip_rate"] < MIN_SKIP_RATE:
+        return None
+    return Fact("The song you skip",
+                f"{_song(pd.Series({'track_name': top['name'], 'artist_display': top['artist']}))} is the song you skip most: "
+                f"{_n(top['skips'])} of {_n(top['starts'])} times it started.",
+                None, 'listening_history(view="skipped")')
+
+
+def biggest_year(c: Ctx) -> Fact | None:
+    h = c.history
+    if h is None or len(h.years) < 2:
+        return None
+    top = h.years["plays"].idxmax()
+    row = h.years.loc[top]
+    return Fact("Your biggest listening year",
+                f"{top} was your biggest listening year: {_n(row['plays'])} plays, about {row['hours']:,.0f} hours of music.",
+                f"column chart of plays per year in time order, {top} in green and the rest muted.",
+                'listening_history(view="by_year")')
+
+
 #: Told in this order.
 FACTS = [your_decade, listening_age, your_artist, long_tail, oldest_and_newest, hours_of_music,
          longest_and_shortest, mainstream_meter, busiest_month, loyal_since, everywhere_song, genre_mix,
-         time_traveller, one_album_love, your_mood, fastest_and_slowest, your_dance_floor]
+         time_traveller, one_album_love, your_mood, fastest_and_slowest, your_dance_floor,
+         most_played_song, never_played_share, most_skipped, biggest_year]
 
 
 # ---------------------------------------------------------------- the tool
@@ -382,6 +455,20 @@ def _context(recs: list[dict], named: bool, year: int) -> Ctx:
     df = dashboard.tracks_frame(recs)
     shared = df if named else df[df["playlist_name"] != store.LIKED_NAME]
     return Ctx(df, ov.dedupe_tracks(df), shared, year)
+
+
+def _history(conn: sqlite3.Connection) -> History | None:
+    if not store.has_history(conn):
+        return None
+    from tailorlist_mcp import listening
+    m = listening.match(conn)
+    played = listening.played_frame(conn, "all", m)
+    stats = listening.play_stats(conn, "all", m)
+    raw = listening.raw_plays(conn)
+    raw = raw[raw["real"]]
+    years = raw.groupby(raw["ts"].str[:4]).agg(plays=("ms_played", "size"), hours=("ms_played", lambda s: s.sum() / 3.6e6))
+    first = conn.execute("SELECT MIN(ts) FROM plays").fetchone()[0]
+    return History(played, stats["plays"], years, first)
 
 
 def collect(c: Ctx) -> list[Fact]:
@@ -399,6 +486,7 @@ def fun_facts(conn: sqlite3.Connection, playlists: list[str] | None = None, limi
         wanted = {dashboard.find_playlist(conn, ref)["name"] for ref in playlists}
         recs = [r for r in recs if r["playlist_name"] in wanted]
     c = _context(recs, bool(playlists), current_year or datetime.date.today().year)
+    c.history = _history(conn)
     limit = max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT))
     facts = collect(c)[:limit]
     n_playlists = c.df["playlist_name"].nunique()

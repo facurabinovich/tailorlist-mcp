@@ -31,6 +31,11 @@ playlist from an exact list of tracks. Reorganizing a collection you already hav
   account: `fetch_audio_features` sends your tracks' Spotify IDs (only the IDs) to it, 40 per request,
   and a whole library takes about 2 minutes. It runs only when you agree. Using the features to group
   by sound is planned, not available yet.
+- Real play counts come from your own Spotify data: ask Spotify for your **Extended streaming
+  history** (spotify.com/account/privacy; it arrives by email within about 30 days) and
+  `import_listening_history` reads the zip. Only the time, track, milliseconds played, whether it
+  was skipped and how each play started and ended are kept, in the local cache; never your IP
+  address, country or device. `forget_listening_history` deletes it.
 - It previews every change before writing, and never deletes a playlist.
 
 ## Setup (for now, from source)
@@ -65,6 +70,9 @@ Available now, grouped by what they do:
   `compare_playlists`, `audio_profile` (the sound of the collection: energy, mood, tempo, per playlist),
   `fun_facts` (ready-made curiosities), `tour` (a guided story of the
   collection in charts; also a prompt), `explain`
+- **Listening history:** `import_listening_history` (your Spotify Extended streaming history),
+  `listening_history` (top songs and artists, never played, played but not saved, most skipped,
+  forgotten favourites, the playlists you actually play, year by year), `forget_listening_history`
 - **Building playlists (drafts):** `group_tracks`, `assign_tracks` (groups by mood or occasion:
   Claude places the tracks in batches), `merge_playlists`, `split_playlist`,
   `edit_draft`, `organize_progress`,

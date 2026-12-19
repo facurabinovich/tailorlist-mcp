@@ -79,7 +79,8 @@ def compare_hint(n_playlists: int, has_pairs: bool) -> str | None:
     return _finish(parts, FALLBACK_TABLE_ONLY)
 
 
-_TRACK_SORTS = {"popularity": "Pop", "year": "Year", "duration": "Duration", "added": "Added", **{f: f for f in AUDIO_FEATURES}}
+_TRACK_SORTS = {"popularity": "Pop", "year": "Year", "duration": "Duration", "added": "Added", **{f: f for f in AUDIO_FEATURES},
+                "plays": "Plays"}
 
 
 def tracks_hint(sort: str, n_rows: int) -> str | None:
@@ -104,3 +105,24 @@ def coverage_hint(n_rows: int) -> str | None:
 def audio_profile_hint() -> str:
     return _finish(["horizontal bars of the seven 0-1 features (the collection, or one colour per playlist when "
                     "comparing up to 3); the moods as one stacked bar."], FALLBACK_TABLE_ONLY)
+
+
+_LISTENING = {
+    "summary": "optional: horizontal bar chart of the top songs by Plays, sorted as given.",
+    "top_tracks": "horizontal bar chart of the top 15 songs by Plays, sorted as given (biggest first).",
+    "top_artists": "horizontal bar chart of the top 15 artists by Plays, sorted as given (biggest first).",
+    "not_saved": "optional: horizontal bar chart of the top 10 by Plays.",
+    "never_played": "horizontal bar chart, one bar per Playlist, value = Never played %, sorted as given.",
+    "forgotten": "optional: horizontal bar chart of the top 10 by Plays.",
+    "skipped": "horizontal bar chart of the top 15 songs by Skip %, sorted as given.",
+    "playlists_ranked": "horizontal bar chart, one bar per Playlist, value = Plays per song, sorted as given.",
+    "by_year": "column chart, x = Year in order, y = Plays (mention hours in the text).",
+    "import": "column chart, x = Year in order, y = Plays.",
+}
+
+
+def listening_hint(view: str, n_rows: int) -> str | None:
+    """Chart hint for a listening_history view (and the import answer)."""
+    if n_rows < MIN_ROWS or view not in _LISTENING:
+        return None
+    return _finish([_LISTENING[view]], FALLBACK_TABLE_ONLY)

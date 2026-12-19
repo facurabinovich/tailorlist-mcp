@@ -44,6 +44,10 @@ def clean(empty):
     c.execute("INSERT INTO original_years (artist, song, year, checked_at) SELECT 'a1', lower(name), 2000, 1 FROM tracks")
     store.save_audio(c, [{"track_id": t, "status": "missing"} for t in ("t1", "t2")], 10**10)   # asked, ReccoBeats lacks them
     progress.mark_done(c, ["t1", "t2"])
+    # A listening history in which every saved song was played: no "import it" or "never played" nudge.
+    c.executemany("INSERT INTO played_tracks (track_id, name, artist) VALUES (?, ?, 'a1')", [("t1", "Alpha"), ("t2", "Beta")])
+    c.executemany("INSERT INTO plays (ts, track_id, ms_played, skipped) VALUES (?, ?, 200000, 0)",
+                  [("2024-01-01T10:00:00Z", "t1"), ("2024-01-01T10:05:00Z", "t2")])
     c.commit()
     return c
 
@@ -118,6 +122,15 @@ def test_suggestions_several_things_off_capped_in_priority_order(messy):
 
 def test_organized_suggestion_only_between_0_and_100(clean):
     assert menu._organized(clean, []) is None                  # 100%
+
+
+def test_listening_suggestion_without_a_history(messy):
+    assert "import_listening_history" in menu._listening(messy, [])
+
+
+def test_listening_suggestion_with_a_history(clean):
+    assert menu._listening(clean, [{"id": "t1"}, {"id": "t2"}]) is None
+    assert menu._listening(clean, [{"id": "t1"}, {"id": "t9"}]).startswith("1 saved song has never been played")
 
 
 def test_organized_suggestion_partly_organized(messy):

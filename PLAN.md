@@ -54,6 +54,19 @@ by the ID in `href`. No rate numbers are published: 429 with `Retry-After`. A li
 is 74 calls (the old two-calls-per-track client would need 5,846), under two minutes at one per
 second.
 
+### Spotify Extended Streaming History (Facu's export, measured 2026-12-19)
+
+The zip (`my_spotify_data.zip`, 9.2 MB, 99 MB unpacked) holds `Streaming_History_Audio_<year>.json`
+(one per year here; big years may be split as `..._2019-2020_3.json`), video-podcast files and a PDF.
+Each row: `ts` (UTC, end of the play), `ms_played`, `spotify_track_uri`, track / album artist / album
+names, episode and audiobook fields, `reason_start`, `reason_end`, `shuffle`, `skipped`, `offline`,
+`incognito_mode`, `platform`, `conn_country`, `ip_addr`. 121,377 rows from 2016-02-05 to 2026-12-15:
+120,961 tracks, 416 episodes, 95 private-session rows; 83,448 plays of 30 s or more after dropping
+those. (ts, track) is not unique: 754 pairs repeat, only 88 as exact copies, so a stored play is
+keyed by the whole row (259 exact copies collapsed on import). Import: 6.3 s; again: 3.3 s, 0 rows
+added. Against the 2,923 loaded songs: 2,896 matched by ID, 6 through the current version, 10 by
+song name and artist; 14 have no play of 30 s or more in eleven years.
+
 ### MusicBrainz genres
 
 12 of 12 artists that Spotify left empty got good genres (Gorillaz, Milky Chance, Gotye,

@@ -18,7 +18,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
 from tailorlist_mcp import (__version__, audio, audio_fill, browser, collection, corrections, dashboard, demo, drafts, export, facts,
-                            genre_fill, glossary, health, menu, merge_split, orphans, progress, semantic, years, queries,
+                            genre_fill, glossary, health, history_import, listening, menu, merge_split, orphans, progress,
+                            semantic, years, queries,
                             settings, setup_guide, store, theme,
                             write)
 from tailorlist_mcp import tour as tour_script
@@ -313,7 +314,8 @@ def group_tracks(
     Args:
         mode: "category" (one group per decade and/or genre family) or "genres" (one group per
             chosen genre tag). "kmeans" (by audio similarity) comes with audio features, later.
-        filters: playlists, decades and genre_families to narrow the pool before grouping.
+        filters: playlists, decades, genre_families and plays_max (with an imported listening
+            history; 0 = only songs never played) to narrow the pool before grouping.
         by: category mode only: "decade", "genre_family" or "both" (e.g. "Rock · 1990s"). A track in
             several families goes to the first one. Tracks without a genre or a release decade
             (when that dimension is used) are listed as unmatched, with the reason.
@@ -674,7 +676,8 @@ def collection_stats(
         split_by: optional second dimension from the same list; one row per group x split value.
         metrics: any of unique_tracks, entries, hours, avg_popularity, share (% of the selection's
             unique tracks). Default: unique_tracks and share. Audio: avg_<feature> (avg_energy,
-            avg_valence, avg_tempo...), with_audio.
+            avg_valence, avg_tempo...), with_audio. With an imported listening history: plays,
+            minutes_played.
         filters: narrow the tracks first (same filters as find_tracks).
         limit: groups to return, biggest first (default 50, max 500). Time dimensions and
             popularity bins are returned in order.
@@ -697,8 +700,9 @@ def find_tracks(
     Args:
         filters: playlists, artist, album, genre (exact tag), genre_family, decade, year_from/to,
             popularity_min/max, added_from/to, duration_min/max (minutes), text (in the name),
-            audio (feature ranges), mood, has_audio.
-        sort: popularity, year, year_gap (tracks dated earlier than their album, e.g. saved from a
+            audio (feature ranges), mood, has_audio; with an imported listening history plays_min/max,
+            played_since, not_played_since, skip_rate_min.
+        sort: plays, skip_rate, last_played (need an imported listening history), popularity, year, year_gap (tracks dated earlier than their album, e.g. saved from a
             compilation, biggest gap first; needs fill_years), added, duration, name, artist, or an audio
             feature (energy, valence, tempo...: ascending=true gives the least of it). Default order is
             descending (ascending for name and artist) unless `ascending` says otherwise.
@@ -769,7 +773,7 @@ def explain(term: str = "") -> str:
     """What a Tailorlist number or term means: unique tracks vs. entries, popularity, release year,
     top decade, median era, listening age, playlist growth, genres, genre families (with their
     keywords), genre diversity, duplicates vs. different versions, replaced versions, organized, audio
-    features, mood, audio coverage. Call it before explaining a metric to the user.
+    features, mood, audio coverage, play, skip, extended streaming history, match level. Call it before explaining a metric to the user.
 
     Args:
         term: a term or part of one ("listening age", "families"); "all" for every definition;
@@ -794,12 +798,13 @@ def fun_facts(playlists: list[str] | None = None, limit: int = facts.DEFAULT_LIM
     artist, listening age, oldest and newest song, hours of music, longest track, mainstream meter,
     busiest month, the song in the most playlists, genre mix, the playlist that spans the most years,
     the album you love most, and with audio features your mood, fastest and slowest song and your
-    dance floor. Each comes with the real numbers, a chart hint and the call that digs
+    dance floor; with an imported listening history your most played song, never-played share, most
+    skipped song and biggest listening year. Each comes with the real numbers, a chart hint and the call that digs
     deeper. Reads the cache only.
 
     Args:
         playlists: names, IDs or links; default all loaded playlists.
-        limit: facts to return (default 8, max 17).
+        limit: facts to return (default 8, max 21).
     """
     return _answer(facts.fun_facts, playlists, limit)
 
@@ -1193,8 +1198,60 @@ def reset_progress(confirm: bool = False) -> str:
 
 
 @mcp.tool()
+def import_listening_history(path: str = "") -> str:
+    """Import the user's Spotify Extended Streaming History (the zip Spotify emails when asked at
+    spotify.com/account/privacy) for real play counts: every play since the account began, with
+    skips. Reads the file on this computer; keeps only time, track, ms played and how each play
+    started and ended (never IP, country or device). Importing a newer export only adds new plays.
+    Without a path, says how to ask Spotify for it. Nothing on Spotify is changed.
+
+    Args:
+        path: the zip (my_spotify_data.zip) as it is, the folder inside it, or one
+            Streaming_History_Audio_*.json file. A Windows path works too.
+    """
+    if not path.strip():
+        return ("Tailorlist reads the user's Spotify Extended streaming history for real play counts. "
+                + history_import.HOW_TO_ASK + " Then call import_listening_history with the zip's path.")
+    with closing(store.connect()) as conn:
+        try:
+            result = history_import.import_history(conn, history_import.local_path(path))
+            return listening.import_summary(conn, result)
+        except queries.QueryError as exc:
+            raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def listening_history(view: str = "summary", period: str = "all", playlist: str | None = None,
+                      limit: int | None = None) -> str:
+    """Real play counts from the imported listening history (import_listening_history), crossed with
+    the loaded playlists. A play is 30 s or more; a skip is a skipped play or one ended with next.
+
+    Args:
+        view: summary (totals, top 5 songs and artists, share of plays of saved songs, the most
+            played playlist, how plays matched the loaded songs); top_tracks; top_artists;
+            not_saved (most played songs in no loaded playlist: candidates for add_tracks);
+            never_played (per playlist, or the list for one `playlist`); forgotten (10+ plays, none
+            in the history's last 12 months); skipped (by skip rate, and per playlist);
+            playlists_ranked (plays per song: the playlists actually listened to); by_year.
+        period: "all" (default), a year ("2019"), a range ("2016-2019") or "last_12_months"
+            (counted back from the last play in the history).
+        playlist: never_played only: list the never-played songs of this playlist.
+        limit: rows (default 25; 5 in the summary; max 500).
+    """
+    return _answer(listening.listening_history, view, period, playlist, limit)
+
+
+@mcp.tool()
+def forget_listening_history() -> str:
+    """Delete the imported listening history only (playlists and everything else stay)."""
+    with closing(store.connect()) as conn:
+        n = store.forget_history(conn)
+    return f"Listening history deleted ({n:,} plays)." if n else "There was no listening history."
+
+
+@mcp.tool()
 def forget_my_data(also_log_out: bool = False) -> str:
-    """Delete the local cache of the user's playlists. With also_log_out, delete the saved
+    """Delete the local cache of the user's playlists (and the imported listening history). With also_log_out, delete the saved
     Spotify login too. Nothing on Spotify is changed.
     """
     had_cache = store.forget()

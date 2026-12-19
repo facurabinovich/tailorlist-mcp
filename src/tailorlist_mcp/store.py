@@ -127,6 +127,30 @@ CREATE TABLE IF NOT EXISTS writes (              -- Phase 3: write log, one row 
     status        TEXT NOT NULL,                 -- running, done, partial, failed
     undone        INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS played_tracks (       -- every track seen in an imported Extended Streaming History
+    track_id   TEXT PRIMARY KEY,                 -- Spotify track ID
+    name       TEXT NOT NULL,
+    artist     TEXT NOT NULL,                    -- the export's album artist (may be "Various Artists")
+    album      TEXT
+);
+CREATE TABLE IF NOT EXISTS plays (               -- one row per play of the user's own export; kept until they delete it
+    ts           TEXT NOT NULL,                  -- UTC ISO with Z, when the play ended (as in the file)
+    track_id     TEXT NOT NULL,
+    ms_played    INTEGER NOT NULL,
+    skipped      INTEGER NOT NULL,               -- 1 = skipped flag or ended with the next button
+    reason_start TEXT NOT NULL DEFAULT '',
+    reason_end   TEXT NOT NULL DEFAULT '',
+    shuffle      INTEGER,
+    PRIMARY KEY (ts, track_id, ms_played, reason_start, reason_end)   -- the whole play: same-second rows differ in these
+);
+CREATE INDEX IF NOT EXISTS plays_track ON plays(track_id);
+CREATE TABLE IF NOT EXISTS history_imports (     -- one row per import of a listening history
+    imported_at INTEGER NOT NULL,
+    first_ts    TEXT,
+    last_ts     TEXT,
+    rows_added  INTEGER,
+    rows_dropped TEXT                            -- JSON {reason: count}
+);
 """
 
 # Columns added after the first release: (table, column, type). Applied with ALTER TABLE so existing caches keep their data.
@@ -468,6 +492,20 @@ def forget(path: Path | None = None) -> bool:
         if p.exists():
             p.unlink()
     return existed
+
+
+def has_history(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM plays LIMIT 1").fetchone() is not None
+
+
+def forget_history(conn: sqlite3.Connection) -> int:
+    """Delete the imported listening history only. Returns how many plays were deleted."""
+    n = conn.execute("SELECT COUNT(*) FROM plays").fetchone()[0]
+    with conn:
+        conn.execute("DELETE FROM plays")
+        conn.execute("DELETE FROM played_tracks")
+        conn.execute("DELETE FROM history_imports")
+    return n
 
 
 def parse_item(row: dict) -> dict | None:

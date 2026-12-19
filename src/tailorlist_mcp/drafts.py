@@ -60,6 +60,7 @@ class GroupFilters(BaseModel):
     playlists: list[str] | None = Field(None, description="Only tracks from these loaded playlists (names, unique parts of a name, IDs or links). Default: all loaded playlists.")
     decades: list[int] | None = Field(None, description="Only these release decades, e.g. [1980, 1990]. Tracks with no release date are dropped when this is given.")
     genre_families: list[str] | None = Field(None, description="Only tracks matching ANY of these families: " + ", ".join(FAMILIES) + ". Tracks with no genre always pass (they end up unmatched).")
+    plays_max: int | None = Field(None, description="Only tracks with at most this many plays in the imported listening history; 0 = never played. Needs import_listening_history.")
 
 
 # ---------------------------------------------------------------- the pool (the original's filters and counts)
@@ -102,6 +103,11 @@ def build_pool(conn: sqlite3.Connection, f: GroupFilters | None, include_done: b
         df = df[df["artist_genres"].map(lambda g: track_matches_families(g, fams))]   # original's family filter
         used.append("families=" + ", ".join(fams))
     counts["after_families"] = int(df["track_id"].nunique())
+    if f.plays_max is not None:
+        queries._require_plays(df)
+        df = df[df["plays"] <= f.plays_max]
+        used.append(f"plays<={f.plays_max}")
+        counts["after_plays"] = int(df["track_id"].nunique())
 
     playlists = df.groupby("track_id")["playlist_name"].agg(lambda s: sorted(set(s)))
     df = df.drop_duplicates("track_id").copy()
@@ -226,6 +232,8 @@ def preview_text(counts: dict, groups: dict, unmatched: list[dict], label: str) 
         steps.append(f"{c['after_decades']:,} in the chosen decades")
     if c["after_families"] != c["after_decades"]:
         steps.append(f"{c['after_families']:,} in the chosen genre families")
+    if "after_plays" in c:
+        steps.append(f"{c['after_plays']:,} within the play limit")
     if c["done_left_out"]:
         steps.append(f"{c['pool']:,} after leaving out {c['done_left_out']:,} already organized")
     grouped = len({t for ids in groups.values() for t in ids})

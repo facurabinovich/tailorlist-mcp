@@ -58,10 +58,6 @@ already ported and not wired to any tool).
 
 ## Later
 
-- **Listening history.** Import Spotify's Extended Streaming History (the user's own export):
-  real play counts and skips per track, crossed with the collection ("saved but never played",
-  most skipped, played a lot but not saved). No new login. Plan 11, rewritten 2026-12-19 on
-  Facu's export (121k plays, 2016-2026). Web API top lists only as an optional part B.
 - **Snapshots.** Save a playlist's state before each write: `diff_playlist` and an undo deeper
   than one level. Mind the Spotify "no indefinite storage" clause (expire them).
 - **Swap compilation tracks for the original album's version** (left over from `fill_years`),
@@ -99,6 +95,27 @@ Plan:
 4. Navidrome third, if there is interest.
 
 ## Done
+
+### Listening history (2026-12-19)
+
+- **Plan 11**, rebuilt on Spotify's Extended Streaming History (the user's own export; the Web
+  API top lists were dropped). New `import_listening_history(path)` (`history_import.py`: zip,
+  folder or file, Windows paths under WSL, unsafe zip names refused, the one-year account export
+  refused with how to ask for the extended one; keeps time, track, ms, skipped, reasons, shuffle;
+  never IP, country, device; episodes, audiobooks and private sessions dropped; the key is the
+  whole play, so re-imports add only new plays), `listening_history(view, period, playlist,
+  limit)` (`listening.py`: summary, top_tracks, top_artists, not_saved, never_played, forgotten,
+  skipped, playlists_ranked, by_year; periods all / year / range / last 12 months; matching by
+  ID, current version, song name + artist), `forget_listening_history`. Filters `plays_min/max`,
+  `played_since`, `not_played_since`, `skip_rate_min`; `find_tracks` sorts `plays`, `skip_rate`,
+  `last_played`; `collection_stats` metrics `plays`, `minutes_played`; `group_tracks` filter
+  `plays_max`; four fun facts; a menu line and a suggestion; glossary terms plays, skip,
+  extended streaming history, match level. Checked: 650 tests pass on 3.12 and 3.10, a real run
+  on a copy of the cache with Facu's zip (figures in PLAN.md "What we measured"), every view once,
+  then `forget_listening_history`; the real cache untouched. Open: with a history every data
+  call adds about 1.5 s (matching runs per call; cache it if it bothers); Mr. Blue Sky shows 480
+  plays and 3,928 skips (it starts on app load and gets skipped: real data, not a bug); a
+  dashboard section is left for plan 05's owner. Restart the MCP server to see the new tools.
 
 ### Phase 4, step 2 (2026-12-07)
 

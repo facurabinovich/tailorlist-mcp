@@ -32,6 +32,8 @@ MENU: list[tuple[str, list[tuple[str, tuple[str, ...]]]]] = [
         ("A guided tour of your collection in charts", ("tour",)),
         ("Fun facts about your library", ("fun_facts",)),
         ("Get the sound of your tracks (energy, mood, tempo) from ReccoBeats", ("fetch_audio_features",)),
+        ("Import your Spotify listening history for real play counts: top songs, never played, most skipped",
+         ("import_listening_history", "listening_history", "forget_listening_history")),
     ]),
     ("Clean it up", [
         ("Health check: everything that is off, in one report", ("library_health",)),
@@ -141,6 +143,19 @@ def _doubtful_years(conn, recs):
                 'find_tracks(filters={"doubtful_year": true}) lists them and set_year fixes them.')
 
 
+def _listening(conn, recs):
+    if not store.has_history(conn):
+        return ("No play counts yet: Spotify's Extended streaming history (asked for at spotify.com/account/privacy) "
+                "has every play; import_listening_history reads the zip.")
+    from tailorlist_mcp import listening
+    stats = listening.play_stats(conn, "all")
+    ids = {r["id"] for r in recs}
+    never = len(ids - set(stats.index))
+    if never:
+        return (f"{_n(never, 'saved song has', 'saved songs have')} never been played (30 s or more) in your listening "
+                'history: listening_history(view="never_played") shows where they are.')
+
+
 def _organized(conn, recs):
     s = progress.summary(conn)
     if 0 < s["percent"] < 100:
@@ -150,7 +165,7 @@ def _organized(conn, recs):
 #: Highest priority first. Append a function here to add a suggestion.
 CHECKS: list[Callable[[sqlite3.Connection, list[dict]], str | None]] = [
     _duplicates_inside, _replaced, _near_identical, _orphans, _genres, _years, _audio, _doubtful_years,
-    _liked_not_loaded, _organized,
+    _liked_not_loaded, _listening, _organized,
 ]
 
 

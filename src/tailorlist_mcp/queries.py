@@ -18,7 +18,7 @@ import sqlite3
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
-from tailorlist_mcp import charts, dashboard, years
+from tailorlist_mcp import charts, dashboard, store, years
 from tailorlist_mcp.analysis import audio_dna, comparison
 from tailorlist_mcp.analysis import playlist_detail as pd_
 from tailorlist_mcp.config import AUDIO_FEATURES, NORMALIZED_FEATURES
@@ -37,10 +37,15 @@ DIMENSIONS = ("decade", "year", "artist", "album", "genre", "genre_family", "pla
               "mood", *AUDIO_BINS)
 #: Dimensions that read in order (a chart axis), not by size. mood has its own order (audio_dna.MOOD_NAMES).
 _ORDERED = {"decade", "year", "month_added", "popularity_bin", *AUDIO_BINS}
-METRICS = ("unique_tracks", "entries", "hours", "avg_popularity", "share", *(f"avg_{f}" for f in AUDIO_FEATURES), "with_audio")
+METRICS = ("unique_tracks", "entries", "hours", "avg_popularity", "share", *(f"avg_{f}" for f in AUDIO_FEATURES), "with_audio",
+           "plays", "minutes_played")
+#: Metrics that need an imported listening history.
+PLAY_METRICS = ("plays", "minutes_played")
 TEMPO_BIN_BPM = 10
 _SORTS = {"popularity": "popularity_raw", "year": "release_year", "year_gap": "_year_gap", "added": "_added", "duration": "duration_raw",
-          "name": "_name_key", "artist": "_artist_key", **{f: f for f in AUDIO_FEATURES}}
+          "name": "_name_key", "artist": "_artist_key", **{f: f for f in AUDIO_FEATURES},
+          "plays": "plays", "skip_rate": "skip_rate", "last_played": "last_played"}
+_PLAY_SORTS = ("plays", "skip_rate", "last_played")
 NO_AUDIO = "No audio features yet: fetch_audio_features gets them from ReccoBeats (offer it to the user)."
 _ASCENDING_BY_DEFAULT = {"name", "artist"}
 
@@ -78,6 +83,12 @@ class Filters(BaseModel):
         None, description="Happy (high valence, high energy), Turbulent (low, high), Peaceful (high, low) or Dark (low, low); "
         f"the cut is {audio_dna.MOOD_THRESHOLD}.")
     has_audio: bool | None = Field(None, description="true = only tracks with audio features, false = only tracks without.")
+    plays_min: int | None = Field(None, description="Fewest plays (30 s or more) in the imported listening history.")
+    plays_max: int | None = Field(None, description="Most plays in the imported listening history; 0 = never played.")
+    played_since: str | None = Field(None, description="Last played on or after this date (YYYY, YYYY-MM or YYYY-MM-DD).")
+    not_played_since: str | None = Field(None, description="Not played on or after this date (YYYY, YYYY-MM or YYYY-MM-DD); "
+                                         "never-played tracks pass.")
+    skip_rate_min: float | None = Field(None, description="Lowest skip rate, 0 to 1 (only tracks started 5 times or more).")
 
 
 # ---------------------------------------------------------------- frame and filters
@@ -88,7 +99,16 @@ def _frame(conn: sqlite3.Connection) -> pd.DataFrame:
         raise QueryError("Nothing loaded yet. Use list_my_playlists, ask which playlists to load, then load_playlists.")
     df["_tags"] = df["artist_genres"].fillna("").map(lambda g: [t.strip().lower() for t in g.split(",") if t.strip()])
     df["_added"] = pd.to_datetime(df["added_at"], errors="coerce", utc=True)
+    if store.has_history(conn):     # play counts of the imported listening history (plan 11)
+        from tailorlist_mcp import listening
+        df = listening.merge_into(conn, df)
     return df
+
+
+def _require_plays(df: pd.DataFrame) -> None:
+    if "plays" not in df.columns:
+        from tailorlist_mcp import listening
+        raise QueryError(listening.NO_HISTORY)
 
 
 def _text_match(series: pd.Series, query: str) -> pd.Series:
@@ -106,6 +126,13 @@ def _bound(text: str, end: bool) -> pd.Timestamp:
     if end:  # inclusive: up to the end of the day (or month)
         ts = ts + (pd.offsets.MonthEnd(0) if len(text.strip()) == 7 else pd.Timedelta(0)) + pd.Timedelta(days=1)
     return ts
+
+
+def _played_bound(text: str) -> pd.Timestamp:
+    t = text.strip()
+    if len(t) == 4 and t.isdigit():
+        t += "-01-01"
+    return _bound(t, end=False)
 
 
 def apply_filters(conn: sqlite3.Connection, df: pd.DataFrame, f: Filters | None) -> tuple[pd.DataFrame, list[str]]:
@@ -189,6 +216,23 @@ def apply_filters(conn: sqlite3.Connection, df: pd.DataFrame, f: Filters | None)
                 used.append(f"{feature} {low:g} to {high:g}")
             else:
                 used.append(f"{feature} {'>=' if high is None else '<='} {low if high is None else high:g}")
+    if any(v is not None for v in (f.plays_min, f.plays_max, f.played_since, f.not_played_since, f.skip_rate_min)):
+        _require_plays(df)
+    if f.plays_min is not None:
+        mask &= df["plays"] >= f.plays_min
+        used.append(f"plays>={f.plays_min}")
+    if f.plays_max is not None:
+        mask &= df["plays"] <= f.plays_max
+        used.append(f"plays<={f.plays_max}")
+    if f.played_since:
+        mask &= df["last_played"] >= _played_bound(f.played_since)
+        used.append(f"played since {f.played_since}")
+    if f.not_played_since:
+        mask &= ~(df["last_played"] >= _played_bound(f.not_played_since))
+        used.append(f"not played since {f.not_played_since}")
+    if f.skip_rate_min is not None:
+        mask &= df["skip_rate"] >= f.skip_rate_min
+        used.append(f"skip rate>={f.skip_rate_min:g}")
     if f.mood:
         moods = {m.casefold(): m for m in audio_dna.MOOD_NAMES}
         mood = moods.get(f.mood.strip().casefold())
@@ -333,6 +377,8 @@ def collection_stats(
                   or _filters_use_audio(filters))
     if uses_audio and not has_audio_mask(frame).any():
         return NO_AUDIO
+    if set(PLAY_METRICS) & set(metrics):
+        _require_plays(frame)
     df, used = apply_filters(conn, frame, filters)
     total_unique = int(df["track_id"].nunique())
     if df.empty:
@@ -355,6 +401,7 @@ def collection_stats(
         avg_popularity=("popularity_raw", "mean"),
         with_audio=("_has_audio", "sum"),
         **{f"avg_{f}": (f, "mean") for f in AUDIO_FEATURES},
+        **({"plays": ("plays", "sum"), "minutes_played": ("minutes", "sum")} if "plays" in unique.columns else {}),
     )
     agg["entries"] = long.groupby(keys).size()
     share_base = total_unique
@@ -389,11 +436,11 @@ def collection_stats(
         agg = agg.assign(_rank=agg["_g"].map(rank)).sort_values(["_rank", "unique_tracks"], ascending=[True, False])
 
     def show(metric: str, v) -> str:
-        if metric in ("unique_tracks", "entries", "with_audio"):
+        if metric in ("unique_tracks", "entries", "with_audio", "plays"):
             return str(int(v))
         if pd.isna(v):
             return ""
-        return f"{v:.1f}" if metric in ("avg_popularity", "share", "avg_tempo", "avg_loudness") else f"{v:.2f}"
+        return f"{v:.1f}" if metric in ("avg_popularity", "share", "avg_tempo", "avg_loudness") else f"{v:.0f}" if metric == "minutes_played" else f"{v:.2f}"
 
     names = {"share": "share_%"}
     labels = [names.get(m, m) for m in metrics]
@@ -409,6 +456,8 @@ def collection_stats(
     if group_by in ("genre", "genre_family") or split_by in ("genre", "genre_family"):
         notes.append("A track counts under every genre/family of its artist, so shares add up to more than 100%.")
     notes.append("unique_tracks, hours and avg_popularity count each Spotify track once per group; entries counts every playlist entry.")
+    if set(PLAY_METRICS) & set(metrics):
+        notes.append("plays and minutes_played come from the imported listening history (plays of 30 s or more; minutes of every start).")
     if uses_audio:
         have = int(has_audio_mask(df.drop_duplicates("track_id")).sum())
         notes.append(f"Audio numbers are based on {have:,} of {total_unique:,} tracks with audio features (averages ignore tracks without them).")
@@ -442,6 +491,8 @@ def find_tracks(
     frame = _frame(conn)
     if (sort in AUDIO_FEATURES or _filters_use_audio(filters)) and not has_audio_mask(frame).any():
         return NO_AUDIO
+    if sort in _PLAY_SORTS:
+        _require_plays(frame)
     df, used = apply_filters(conn, frame, filters)
     if df.empty:
         return f"No tracks match the filters ({'; '.join(used) or 'none'})."
@@ -468,8 +519,9 @@ def find_tracks(
     gap = "album_year" in shown.columns and bool((shown["album_year"] != shown["release_year"]).fillna(False).any())
     doubtful = bool(filters and filters.doubtful_year)   # Claude needs the album and the ID to search the web and call set_year
     shown_audio = _audio_columns(sort, filters)
+    show_plays = "plays" in shown.columns
     header = (["#", "Track", "Artist", "Album", "Year"] + (["Album year"] if gap else [])
-              + ["Duration", "Pop"] + [audio_dna.FEATURE_LABELS[f] for f in shown_audio]
+              + ["Duration", "Pop"] + (["Plays", "Last played"] if show_plays else []) + [audio_dna.FEATURE_LABELS[f] for f in shown_audio]
               + ["Added", "Playlists"] + (["Why", "Track ID"] if doubtful else [])
               + (["Link"] if include_links else []))
     whys = _doubts(shown) if doubtful else None
@@ -482,6 +534,8 @@ def find_tracks(
             row.append(_int_or_blank(t["album_year"]) if t["album_year"] != t["release_year"] else "")
         row += [fmt_duration(t["duration_raw"] / 60000) if pd.notna(t["duration_raw"]) else "",
                _int_or_blank(t["popularity_raw"]),
+               *([str(int(t["plays"])), t["last_played"].strftime("%Y-%m-%d") if pd.notna(t["last_played"]) else ""]
+                 if show_plays else []),
                *["" if pd.isna(t[f]) else audio_dna.format_extreme_value(t[f], f) for f in shown_audio],
                t["_added"].strftime("%Y-%m-%d") if pd.notna(t["_added"]) else "", names]
         if doubtful:

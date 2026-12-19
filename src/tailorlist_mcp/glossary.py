@@ -119,6 +119,28 @@ def _chart_style() -> str:
     )
 
 
+TERMS["plays"] = (("play count", "played", "never played", "listening history", "minutes played"),
+    "Play: a row of the imported listening history (Spotify's Extended streaming history) of 30 seconds or more, "
+    "the line Spotify itself uses to count a stream. Shorter rows count only as starts. Plays are real counts of "
+    "the user's own listening, unlike popularity (global). \"Never played\" means no play of 30 s or more in the "
+    "imported history, not \"never heard\": plays from before the account, on other services, or in private "
+    "sessions don't count. minutes_played adds the time of every start.")
+TERMS["skip"] = (("skips", "skipped", "skip rate"),
+    "Skip: a start that Spotify marked as skipped or that ended with the next button. Skip rate = skips / starts, "
+    "shown only for songs (or playlists) started 5 times or more.")
+TERMS["extended streaming history"] = (("streaming history", "spotify export", "my_spotify_data", "data export",
+                                         "import_listening_history"),
+    "Extended streaming history: the user's own record of every play since the account began, which Spotify sends "
+    "on request (spotify.com/account/privacy, \"Extended streaming history\"; a zip by email within about 30 days). "
+    "import_listening_history reads the zip and keeps, on this computer only, the time, track, ms played, skipped "
+    "and how each play started and ended; never the IP address, country or device. Episodes, audiobooks and "
+    "private-session plays are left out. The shorter \"Account data\" export has only one year without track IDs "
+    "and is not read. forget_listening_history deletes it.")
+TERMS["match level"] = (("matched", "matching"),
+    "Match level: how a song of the listening history was tied to a loaded song. 1 = the same Spotify ID; 2 = the "
+    "loaded song's current version (the one Spotify plays now, after a remaster or reissue); 3 = the same song "
+    "name (version suffixes ignored) by one of the loaded song's artists, or a \"Various Artists\" song with a "
+    "single loaded candidate. A loaded song collects the plays of every version tied to it.")
 TERMS["chart style"] = (("charts", "chart", "design"), _chart_style())
 TERMS["genre families"] = (TERMS["genre families"][0], "Genre families: " + _families())
 

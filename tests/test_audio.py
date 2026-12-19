@@ -131,7 +131,7 @@ def test_audio_facts(lib):
     assert "Small" in found["Your dance floor"].text and "0.90" in found["Your dance floor"].text
     assert "Artist" in found["Fastest and slowest"].text and "BPM" in found["Fastest and slowest"].text
     assert "11 of 42)" in found["Your mood"].text
-    assert facts.MAX_LIMIT == 17
+    assert facts.MAX_LIMIT == 21
 
 
 def test_audio_facts_left_out_under_20_tracks_or_half_coverage(tmp_path):
