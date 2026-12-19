@@ -1,8 +1,8 @@
 # Plans for everything left in TODO.md
 
-Written 2026-11-16 by the planning session (Fable 5.2), to be executed later by Sonnet 5.5
-sessions. One file per item of [TODO.md](../TODO.md). Each plan is self-contained: read this
-README first, then the plan, then the files it names. The design decisions are already made in
+Written 2026-11-16 by the planning session (Fable 5.2). One file per item of
+[TODO.md](../TODO.md). Each plan is self-contained: read this README first, then the plan, then
+the files it names. The design decisions are already made in
 the plan; where a decision is Facu's, the plan says so under "Confirm with Facu first".
 
 ## Order and what can run in parallel
@@ -41,64 +41,16 @@ Parallel runs (separate worktrees, see "Worktrees" below):
 In a parallel run the executors do NOT edit `TODO.md`, `TOOLS.md`, `README.md` or `PLAN.md`: each
 returns the doc lines in its report and whoever integrates applies them once.
 
-## Rules for every executor
+## Rules for whoever builds a plan
 
-Read `PLAN.md`, `TOOLS.md` and `DESIGN.md` once. Then:
+The working rules (environment, tests, design, git, the steps from plan to done) are in
+[AGENTS.md](../AGENTS.md); they apply to every plan. Two rules specific to these plans:
 
-1. **Facu's OK.** Every plan still needs Facu's yes before it is built (TODO.md says so). If you
-   are started on a plan, assume he said yes to the plan as written; anything under "Confirm with
-   Facu first" that he has not answered, ask before coding that part. Do not add limits,
-   defaults or features the plan doesn't have: propose them and wait.
-2. **Check the original first.** Before a metric or feature, look at how the Streamlit app did it
-   (`/mnt/c/Users/facur/Documentos/PROYECTOS/spotify-streamlit`: `core/`, `pages/`, `app_state/`)
-   and port that logic. Each plan names the original code it follows.
-3. **Environment.** The venv is on the Linux side:
-   `~/.venvs/tailorlist-mcp/bin/python -m pytest -q -p no:cacheprovider` (Python 3.12) and
-   `~/.venvs/tailorlist-mcp-py310/bin/python -m pytest -q -p no:cacheprovider` (3.10, pandas 2.3:
-   it treats missing dates differently). Both must pass before the work is called done. `mcp` is
-   2.x: `from mcp.server.mcpserver import MCPServer`.
-4. **Tests never touch the real cache** (`~/.tailorlist-mcp/cache.db`). Use
-   `store.connect(tmp_path / "cache.db")`. Code that opens its own connection takes the file from
-   the caller's connection (`genre_fill._file_of`) or an explicit argument, never the default.
-   After adding tests that run a background job or a new table, compare the real cache's row
-   counts before and after the run.
-5. **No network in tests.** HTTP clients take an injectable session (see `tests/test_musicbrainz.py`:
-   `FakeSession`, `FakeResponse`, `Clock`) or are patched (`tests/test_reccobeats.py`). There is no
-   `conftest.py` that blocks requests, so a forgotten fake really calls out.
-6. **Real run on a copy.** `mkdir -p /tmp/tl && cp ~/.tailorlist-mcp/cache.db /tmp/tl/ &&
-   TAILORLIST_HOME=/tmp/tl TAILORLIST_OPEN_BROWSER=0 ~/.venvs/tailorlist-mcp/bin/python -c "..."`.
-   Writing to Spotify for a check uses only the scratch playlist `test-tailorlist-scratch`
-   (ask Facu before recreating it; he deletes it by hand). Keep verification proportionate: the
-   test suite plus one real run. No fake harnesses, no spy modules.
-7. **Product text is English** (tool docstrings, results, pages). Chat with Facu in Spanish.
-   Text for Claude never claims something is on the user's screen.
-8. **A new tool is not done until:** it is registered in `server.py`; it is in `menu.MENU`
-   (`tests/test_menu.py` fails otherwise); `TOOLS.md` and the README tool list have it; new terms
-   are in `glossary.TERMS`; it behaves on the demo collection (no network calls, writes refused:
-   see `demo.py` and how `fill_genres` / `_write_tool` handle it); it returns aggregates or capped
-   listings, never the raw collection; listings of 3+ rows end with a `Chart:` hint (`charts.py`).
-9. **Server instructions budget.** `server.INSTRUCTIONS` is 2,440 characters and
-   `tests/test_demo.py` asserts `< 2450` (Claude Code truncated a 6,875-character version; 2,440 was
-   confirmed to arrive whole). Don't add to it unless the plan gives the exact edit; when it
-   grows, pay for it by trimming, and keep the phrases other tests look for ("music curator",
-   "explain(term)", "suggest, never decide", "the user explicitly approves that exact", "load_demo").
-10. **Design.** Any page or chart goes through `theme.py` / `ui/theme.css` and `DESIGN.md`: tokens
-    only (`tests/test_theme.py` rejects raw colours outside `theme.css`), brand header and footer,
-    nothing loaded from the network. Before calling a page done, render it with sample data and
-    look at a screenshot at desktop width and about 400 px: `.claude/design-review/shoot.sh` and
-    `build_samples.py` (untracked, local; headless Edge from WSL). Design calls are yours to make;
-    show Facu the result.
-11. **Schema changes** go in `store._SCHEMA` (new tables) and `store._ADDED_COLUMNS` (new columns
-    on existing tables), so existing caches migrate. `store._prune` and `store.forget` must cover
-    new per-track data (the cache is not an archive: Spotify Developer Terms IV.3).
-12. **Git.** Work uncommitted unless whoever started you says to commit. One commit per feature,
-    message in English, **no `Co-Authored-By` or any AI attribution line** (Facu's rule; it
-    overrides the tool's default). Never push: pushing, tagging and publishing are Facu's calls,
-    proposed with evidence (test results, real runs, what is unverified).
-13. **When done:** move the item in `TODO.md` to "Done" with the date, what was built and what
-    was checked (tests, real run, what is not verified yet), and update `PLAN.md` phases if a
-    phase closed. A restart of the MCP server is needed before Claude Code or Desktop see new
-    tools: tell Facu.
+1. **Facu's OK.** Every plan still needs Facu's yes before it is built (TODO.md says so). Anything
+   under "Confirm with Facu first" that he has not answered (see the list below), ask before
+   coding that part.
+2. **Read `PLAN.md`, `TOOLS.md` and `DESIGN.md` once** before the first plan of a session; each
+   plan names the original Streamlit code it follows.
 
 ## Worktrees
 
