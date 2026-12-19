@@ -58,8 +58,10 @@ already ported and not wired to any tool).
 
 ## Later
 
-- **Listening history.** Top tracks/artists and recently played, crossed with the collection
-  ("saved but never played"). Needs `user-top-read` and `user-read-recently-played` (a new login).
+- **Listening history.** Import Spotify's Extended Streaming History (the user's own export):
+  real play counts and skips per track, crossed with the collection ("saved but never played",
+  most skipped, played a lot but not saved). No new login. Plan 11, rewritten 2026-12-19 on
+  Facu's export (121k plays, 2016-2026). Web API top lists only as an optional part B.
 - **Snapshots.** Save a playlist's state before each write: `diff_playlist` and an undo deeper
   than one level. Mind the Spotify "no indefinite storage" clause (expire them).
 - **Swap compilation tracks for the original album's version** (left over from `fill_years`),
