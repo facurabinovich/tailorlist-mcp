@@ -20,6 +20,16 @@ Audience: portfolio/visibility and people actually using it. Not monetized.
 - **Spotify terms in the design:** the SQLite store is a refreshable cache, not an archive;
   a tool deletes all cached data; tool results link back to Spotify; no "Spotify" or "Spot..."
   in the name; personal, non-commercial use.
+- **One "collection" for the sound (2026-12-19, plan 05).** The dashboards and `audio_profile`
+  average over the unique tracks with features (Liked Songs included), not over playlist
+  averages as the original Playlist Detail page did: the overview, the playlist page's
+  comparison column and `audio_profile` then show the same numbers. Playlist averages are used
+  only to find similar playlists, without Liked Songs.
+- **Dashboards reuse the text tools' numbers (2026-12-19, plan 05).** The history sections are
+  built from the same functions as `listening_history` (`summary_figures`, `playlist_ranking`)
+  and the history is matched once per dashboard. The overview charts plays per year, not hours,
+  because hours count every second listened (the summary's rule), while a play is 30 s or
+  more.
 
 ## What we measured
 
@@ -102,7 +112,7 @@ Estimate for 5,000 tracks: about 900 lookups, ~15 minutes the first time.
    real two-group `write_draft` ran (draft d1 from 🇪🇸7, 3 replaced versions written as current, one
    duplicate dropped first): "En español · 2000s" (13 tracks) and "En español · 2010s" (9) created in
    2.5 s, order checked against Spotify, 22 tracks marked done.
-4. **Audio features.** ReccoBeats, Audio DNA. (`fetch_audio_features` built 2026-12-07: batch client, background job, table `audio_features`, demo features.)
+4. **Audio features.** ReccoBeats, Audio DNA. (`fetch_audio_features` built 2026-12-07: batch client, background job, table `audio_features`, demo features. `audio_profile` and audio filters 2026-12-07. Sound and listening-history sections in `show_overview` / `show_playlist` 2026-12-19. Left: KMeans in `group_tracks`, `sequence_tracks`.)
 5. **Launch.** README with the Spotify app walkthrough, `uvx` install, Claude Desktop
    extension if feasible, 2-minute demo video, post. README states the Spotify AI-clause
    risk.
