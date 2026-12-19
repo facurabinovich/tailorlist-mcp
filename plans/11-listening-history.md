@@ -31,12 +31,21 @@ delivers it by email within about 30 days, as `my_spotify_data.zip`. Facu's expo
   19,749 rows; `reason_end`: trackdone 59,726, fwdbtn 26,837, endplay 20,110, logout 10,927.
   Plays of 30 s or more per year go from 3,150 (2016) to 10,574 (2019).
 
+The same (ts, track) pair is **not unique**: 754 pairs occur more than once (947 surplus rows);
+only 88 groups are exact copies, the rest differ in `ms_played` or `reason_end` (a 0 ms fwdbtn
+row and a 227 ms backbtn row in the same second; two ~241 s rows with different endings). A play's
+key must therefore be the whole row (see "Store").
+
 The smaller "Account data" export (the one plan 07 reads playlists from) also holds
-`StreamingHistory_music_*.json`: only the last year, keys `endTime`, `artistName`,
-`trackName`, `msPlayed`, **no URIs**. Supported as a second format, matched by name only
-(see "Matching"), and the tool says it covers one year only.
+`StreamingHistory_music_*.json`: only the last year, keys `endTime` (minute resolution),
+`artistName`, `trackName`, `msPlayed`, **no URIs, no skips**. **Not supported**: it cannot be
+matched reliably, cannot count skips and would double-count the year it shares with the
+extended history. When only those files are found, the tool says so and explains how to ask
+for the extended history.
 
 ## Confirm with Facu first
+
+**Answered 2026-12-19: yes to 1-4 as proposed; part B dropped (recommendation 5 taken).**
 
 1. **What is kept.** Per play: the time, the track, ms played, skipped, `reason_start`,
    `reason_end`, shuffle. Never stored: `ip_addr`, `conn_country`, `platform`, `offline*`,
@@ -63,13 +72,14 @@ The smaller "Account data" export (the one plan 07 reads playlists from) also ho
 
 `read_export(path) -> Iterator[dict]`: `path` is the zip, the folder inside it, or one JSON
 file. Zips are read with `zipfile` without unpacking to disk; files are matched by name
-(`Streaming_History_Audio_*.json` for the extended format, `StreamingHistory_music_*.json` for
-the short one), anywhere in the archive. Each file is parsed with `json.load` (12 MB at most
-per file; fine). A row becomes `{ts, track_id, name, artist, album, ms, skipped, reason_start,
-reason_end, shuffle}`; `track_id` is the URI's last part, None in the short format. Rows that
-are not tracks, have no name, or are private-session rows are counted under `dropped` by reason.
-Anything that is not one of the two formats: a clear error naming the files expected and where
-to ask for them.
+(`Streaming_History_Audio_*.json`) anywhere in the archive. Each file is parsed with `json.load`
+(12 MB at most per file; fine). A row becomes `{ts, track_id, name, artist, album, ms, skipped,
+reason_start, reason_end, shuffle}`; `track_id` is the URI's last part; `skipped` is 1 when the
+row's `skipped` is true or its `reason_end` is "fwdbtn". Rows that are not tracks (no
+`spotify_track_uri`), have no name, or are private-session rows are counted under `dropped` by
+reason. Only `StreamingHistory_music_*.json` found: an error saying that is the one-year account
+export, which this tool does not read, and how to ask for the extended one. Nothing recognised:
+an error naming the files expected and where to ask for them.
 
 A user's path is read, never executed; the zip is not trusted: reject members whose name has
 `..` or an absolute path, and stop past 500 MB unpacked (Facu's is 99 MB over 11 years).
@@ -78,31 +88,33 @@ A user's path is read, never executed; the zip is not trusted: reject members wh
 
 ```sql
 CREATE TABLE IF NOT EXISTS played_tracks (      -- every track seen in an imported listening history
-    key        TEXT PRIMARY KEY,                -- Spotify track ID, or "n:" + normalized artist|name (short format)
-    track_id   TEXT,                            -- NULL in the short format until matched
+    track_id   TEXT PRIMARY KEY,                -- Spotify track ID
     name       TEXT NOT NULL,
-    artist     TEXT NOT NULL,
+    artist     TEXT NOT NULL,                   -- the export's album artist (may be "Various Artists")
     album      TEXT
 );
 CREATE TABLE IF NOT EXISTS plays (              -- one row per play from the user's own export; kept until they delete it
-    ts           TEXT NOT NULL,                 -- UTC, when the play ended
-    key          TEXT NOT NULL,                 -- played_tracks.key
+    ts           TEXT NOT NULL,                 -- UTC, ISO with Z, when the play ended (as in the file)
+    track_id     TEXT NOT NULL,                 -- played_tracks.track_id
     ms_played    INTEGER NOT NULL,
     skipped      INTEGER NOT NULL,              -- 1 = skipped (see glossary "skip")
-    reason_start TEXT,
-    reason_end   TEXT,
+    reason_start TEXT NOT NULL DEFAULT '',
+    reason_end   TEXT NOT NULL DEFAULT '',
     shuffle      INTEGER,
-    PRIMARY KEY (ts, key)
+    PRIMARY KEY (ts, track_id, ms_played, reason_start, reason_end)
 );
-CREATE INDEX IF NOT EXISTS plays_key ON plays (key);
+CREATE INDEX IF NOT EXISTS plays_track ON plays (track_id);
 CREATE TABLE IF NOT EXISTS history_imports (    -- one row per import, for "what is imported"
-    imported_at INTEGER NOT NULL, source TEXT NOT NULL,   -- 'extended' or 'account'
+    imported_at INTEGER NOT NULL,
     first_ts TEXT, last_ts TEXT, rows_added INTEGER, rows_dropped TEXT  -- JSON {reason: n}
 );
 ```
 
-Importing again merges (`INSERT OR IGNORE` on `(ts, key)`): a newer export overlaps the old
-one and only adds the new weeks. 121k rows go in one transaction with `executemany`. `_prune`
+The key is the whole play (time, track, ms, how it started and ended): the measured duplicates
+differ in those, and the 88 exact copies collapse to one, which is right. Importing again merges
+(`INSERT OR IGNORE` on that key): a newer export overlaps the old one and only adds the new
+weeks; the same file twice adds zero rows. `rows_dropped` includes "exact copies" (rows the key
+ignored) so the counts add up to the file's rows. 121k rows go in one transaction with `executemany`. `_prune`
 does not touch these tables: unloading playlists keeps the history. `store.forget` deletes the
 whole file, so the history goes with it; `store.forget_history(conn)` drops the three tables'
 rows.
@@ -112,20 +124,25 @@ rows.
 A loaded track gets its plays through, in order:
 
 1. the same track ID;
-2. its `current_id` (the version Spotify plays now), and the reverse: a played ID that is the
-   `current_id` of a loaded track. Relinked and remastered versions are the usual reason the
+2. `tracks.current_id` (the version Spotify plays now), read from the database, not from the
+   frame (`dashboard.records` does not carry it): a played ID equal to a loaded track's
+   `current_id` counts for that track. Relinked and remastered versions are the usual reason the
    same song has two IDs;
-3. the same normalized artist + name (lowercase, accents and "- Remastered 2011" style suffixes
-   removed: `analysis/duplicates.song_key`, the key `find_duplicates` uses; reuse it, don't write
-   another).
+3. the same song by name: `analysis/duplicates.song_key(name)` (the key `find_duplicates`
+   uses; reuse it) plus an artist check. The export's artist is the **album** artist, so the
+   check passes when the normalized export artist (lowercase, accents removed) equals any of the
+   loaded track's artists (`track_artists`), or the album artist is "Various Artists" and exactly
+   one loaded track has that song key. Only played tracks with no level-1 or level-2 match are
+   tried here.
 
-The match level is kept per track; `summary` says how many loaded tracks matched at each level,
-so a bad match rate shows. The short format only has level 3.
+A played track counts for at most one loaded track per level (the first match wins, in the order
+above). The match level is kept per loaded track; `summary` says how many loaded tracks matched
+at each level, so a bad match rate shows.
 
 `play_stats(conn, period) -> DataFrame` per loaded track: `plays` (30 s or more), `starts`,
 `skips`, `skip_rate` (skips / starts, None under 5 starts), `minutes`, `first_played`,
-`last_played`. The data tools merge it into their frame (`queries._frame`) only when a history
-is imported, so nothing changes for users without one.
+`last_played`. `queries._frame` merges these columns (by `track_id`) only when a history is
+imported, so nothing changes for users without one.
 
 `period`: "all" (default), a year "2019", a range "2016-2019", or "last_12_months" (counted back
 from the last play in the history, not from today: the export is always weeks old).
@@ -133,7 +150,7 @@ from the last play in the history, not from today: the export is always weeks ol
 ### Tool `import_listening_history(path: str)`
 
 Reads, stores, answers: the dates covered, plays and hours, distinct tracks and artists, rows
-dropped by reason, how many loaded tracks matched, and what to ask next ("your most played
+dropped by reason (exact copies included), how many loaded tracks matched, and what to ask next ("your most played
 songs", "saved but never played"). Ends with `Chart:` plays per year (bar). With no `path` or a
 wrong one: how to request the export (the privacy page, "Extended streaming history", up to 30
 days) and that the zip can be given as is. Works in every mode (connected, demo, import), since
@@ -171,21 +188,29 @@ Deletes the imported history only; answers how many plays were deleted.
 
 - `queries.Filters`: `plays_min`, `plays_max` (plays in the whole history), `played_since`,
   `not_played_since` (YYYY or YYYY-MM-DD, by `last_played`), `skip_rate_min`. A filter on plays
-  without a history: `QueryError` saying how to import one. This makes `find_tracks`,
-  `collection_stats`, `group_tracks` and `export_tracks` able to cross plays with genre, year and
-  audio ("my most played 90s rock", "group the tracks I never play").
+  without a history: `QueryError` saying how to import one. This reaches `find_tracks` and
+  `collection_stats` ("my most played 90s rock").
+- `drafts.GroupFilters` (its own model, used by `group_tracks` through `drafts.build_pool`) gets
+  `plays_max` only ("group the tracks I never play": `plays_max=0`), applied in `build_pool` with
+  the same `play_stats`; without a history it is refused the same way. `export_tracks` has no
+  filters and is left as is.
 - `collection_stats(group_by=...)` gets `plays` and `minutes` as measures when a history exists.
-- `facts.py`: "your most played song of all time, N plays", "N% of your saved songs have never
-  been played", "your most skipped song", "the year you listened most", "an artist you played
-  N times and never saved". Each returns None without a history.
-- `menu.py`: one line, shown with a history ("Ask about your plays: top songs, never played,
-  most skipped") and one without ("Import your Spotify listening history for real play counts").
+- `facts.py`: `Ctx` gets one more field, `plays` (the per-track `play_stats` frame of the whole
+  history plus a per-year total, or None), filled where `Ctx` is built from the connection.
+  Facts: "your most played song of all time, N plays", "N% of your saved songs have never been
+  played", "your most skipped song", "the year you listened most". Each returns None when
+  `plays` is None.
+- `menu.py`: `MENU` is static text shared with the start prompt, so it gets one fixed line
+  naming the three tools ("Import your Spotify listening history for real play counts: top
+  songs, never played, most skipped"; `tests/test_menu.py` needs every tool in it). The
+  history-dependent nudge goes in `CHECKS`/`suggestions(conn)`: with playlists loaded and no
+  history, suggest importing it; with a history, suggest `listening_history(view="never_played")`.
 - `glossary.py`: "play" (30 s or more), "skip", "extended streaming history" (what it is, how to
   ask for it, what is kept and what is dropped), "match level".
 - Dashboards: out of scope; a "Listening" section in `show_overview` is a follow-up for plan 05's
   owner once this lands.
 
-## Part B (optional, only if Facu keeps it): Web API top lists
+## Part B (dropped 2026-12-19; kept for the record): Web API top lists
 
 What the old version of this plan proposed, for users without an export or for the weeks since
 it: `user-top-read` and `user-read-recently-played` scopes, `connect_spotify(reconnect=true)`,
@@ -197,13 +222,14 @@ not give play counts and is never mixed into the counts of part A.
 
 ## Steps
 
-1. `history_import.py` with both formats and the zip checks; tests on small synthetic fixtures
-   (an extended zip with a split year file, an episode, a private row, a short-format file, a
-   bad member name). Never Facu's file in the repo.
+1. `history_import.py` with the zip checks; tests on small synthetic fixtures (an extended zip
+   with a split year file, an episode, a private row, same-second rows that differ, an exact
+   copy, a short-format-only zip refused, a bad member name). Never Facu's file in the repo.
 2. Store tables, merge on re-import, `forget_history`.
 3. `listening.py`: matching and `play_stats`.
 4. `import_listening_history`, `listening_history`, `forget_listening_history` in `server.py`.
-5. Filters, `collection_stats` measures, facts, menu, glossary.
+5. Filters, `GroupFilters.plays_max`, `collection_stats` measures, facts, menu, suggestions,
+   glossary.
 6. Docs: TOOLS.md, README (what it reads, what it keeps, privacy), PLAN.md "What we measured"
    (the figures above).
 
