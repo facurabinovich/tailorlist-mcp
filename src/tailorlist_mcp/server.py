@@ -224,8 +224,9 @@ async def load_playlists(playlists: list[str], ctx: Context, force: bool = False
 @apps.tool(resource_uri=OVERVIEW_URI)
 def show_overview() -> CallToolResult:
     """Show the overview dashboard of the loaded playlists again: KPIs, oldest/newest track,
-    playlists, top artists, decades, popularity, albums, genres, additions over time and
-    duplicates. load_playlists already shows it after loading.
+    playlists, top artists, decades, popularity, albums, genres, the sound of the collection (with
+    audio features), what the user actually plays (with an imported listening history), additions
+    over time and duplicates. load_playlists already shows it after loading.
     """
     with closing(store.connect()) as conn:
         return _dashboard_result(dashboard.overview_data(conn))
@@ -272,8 +273,9 @@ def unload_playlists(playlists: list[str]) -> CallToolResult:
 @apps.tool(resource_uri=PLAYLIST_URI)
 def show_playlist(playlist: str) -> CallToolResult:
     """Show the dashboard of one loaded playlist: header numbers, track highlights, averages, top
-    artists, duplicates inside it, era by decade and year, top genres, growth over time and all
-    its tracks. Opens in the user's browser (and inside the chat where the app supports it).
+    artists, duplicates inside it, era by decade and year, top genres, growth over time, its sound
+    against the collection (with audio features), how much it is played (with an imported listening
+    history) and all its tracks. Opens in the user's browser (and inside the chat where the app supports it).
 
     Args:
         playlist: the playlist's name (or a unique part of it), ID or Spotify link.
@@ -281,10 +283,9 @@ def show_playlist(playlist: str) -> CallToolResult:
     with closing(store.connect()) as conn:
         try:
             full = dashboard.playlist_data(conn, playlist)
-            data = dashboard.playlist_data(conn, playlist, track_limit=dashboard.TRACKS_IN_RESULT,
-                                           decade_limit=dashboard.DECADE_TRACKS_IN_RESULT)
         except dashboard.PlaylistNotFound as exc:
             raise ToolError(str(exc)) from exc
+    data = dashboard.playlist_result(full)
     return _dashboard_result(data, kind="playlist", summary=dashboard.playlist_summary(data), page_data=full)
 
 

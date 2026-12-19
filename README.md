@@ -3,7 +3,8 @@
 > Status: phases 1 to 3 work: reading your playlists, analysis, dashboards, grouping tracks into
 > draft playlists, and writing to Spotify. Phase 4 is under way: audio features from ReccoBeats can be
 > fetched (`fetch_audio_features`) and the data tools use them (`audio_profile`, audio metrics,
-> filters and sorts); grouping by sound and audio sections in the dashboards are not available yet.
+> filters and sorts), and the dashboards show the sound of the collection and of each playlist (and,
+> with an imported listening history, what you actually play); grouping by sound is not available yet.
 > A packaged install is phase 5. Install is from source.
 
 An MCP server that lets Claude read, analyze and reorganize **your own** Spotify library:

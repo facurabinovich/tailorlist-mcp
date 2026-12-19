@@ -48,8 +48,8 @@ dashboards, data tools for everything else).
 
 | Tool | Original page | Phase |
 |---|---|---|
-| `show_overview` | Overview: KPIs, oldest/newest, listening age, tracks per playlist, top artists, decades, popularity, most popular artists, favourite albums, genres, additions over time, duplicates | ✅ (audio averages ⏳4) |
-| `show_playlist(playlist)` | Playlist Detail, see the 2a check below | ✅ |
+| `show_overview` | Overview: KPIs, oldest/newest, listening age, tracks per playlist, top artists, decades, popularity, most popular artists, favourite albums, genres, the sound of it (average profile, mood shares; with audio features), what you actually play (plays, hours, top songs and artists, plays per year, playlists ranked; with an imported listening history), additions over time, duplicates | ✅ |
+| `show_playlist(playlist)` | Playlist Detail, see the 2a check below; plus its sound against the collection, mood map, standouts by sound, similar playlists (with audio features) and how much it is played (with an imported listening history) | ✅ |
 | `show_draft(draft)` | Cluster Results: one card per group, unmatched tracks | ✅ |
 
 ### Data tools (Claude answers and charts)
@@ -109,7 +109,7 @@ dashboards (⏳). What covers each part of the original Audio DNA page:
 | Audio DNA | correlations | `audio_profile` (the three strongest) |
 | Audio DNA | extreme tracks (most and least of a feature) | `find_tracks(sort="<feature>", ascending=...)` |
 | Audio DNA | the sentence describing the profile | `audio_profile` (last line before the chart hint) |
-| Playlist Detail / Overview | audio averages, radar, mood map, similar playlists | ⏳ audio sections in the dashboards (the helpers are ported in `analysis/playlist_detail.py`) |
+| Playlist Detail / Overview | audio averages, radar, mood map, similar playlists | `show_overview` ("The sound of it"), `show_playlist` (paired bars instead of the radar, mood map, standouts by sound, similar playlists). The collection column is the mean over unique tracks, like `audio_profile`, not the original's mean of playlist means |
 | Playlist Comparison | audio feature leaders | `compare_playlists` (the "Audio leaders" line) |
 | My Clusters | KMeans by audio similarity | ⏳ `group_tracks` mode "kmeans" |
 

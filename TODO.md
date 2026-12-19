@@ -28,7 +28,6 @@ Needs its own plan (check the original app first: Enrich page, `audio_dna.py`, `
 already ported and not wired to any tool).
 
 - KMeans mode in `group_tracks` (auto k by elbow/silhouette or manual k, auto-named groups).
-- Audio sections in `show_overview` and `show_playlist` (plan 05).
 - `sequence_tracks(curve)`: order a playlist by an energy/tempo curve.
 - **`scikit-learn` as an optional extra** (`tailorlist-mcp[audio]`): it is installed today and
   nothing uses it until this phase; the base install should stay light.
@@ -95,6 +94,32 @@ Plan:
 4. Navidrome third, if there is interest.
 
 ## Done
+
+### Sound and listening in the dashboards (2026-12-19)
+
+- **Plan 05**, plus the listening-history section plan 11 left over (Facu's yes, 2026-12-19).
+  `show_overview`: "The sound of it" (average profile of the seven 0-1 features, tempo, loudness,
+  the sentence, mood shares as one stacked bar; a notice pointing to `fetch_audio_features` when
+  there are none) and "What you actually play" (plays, hours, songs, saved share, top 5 songs and
+  artists, plays per year, playlists ranked by plays per song). `show_playlist`: "Sound" (paired
+  bars against the collection, tempo), "Mood map" (SVG scatter; the web page only, the tool
+  result carries the count), "Standouts by sound", "Playlists that sound like this one" (Liked
+  Songs left out), "How much you play it". One line each in the summaries Claude reads. Numbers
+  shared with the text tools: the collection is the same set as `audio_profile`'s (tests compare
+  them), `listening.summary_figures` / `playlist_ranking` feed both the views and the pages, and
+  the history's matching runs once per dashboard. `show_playlist` computes once and trims a copy
+  for the tool result (it used to compute twice). `listening._aggregate` now takes first/last
+  played from sorted times (same values; 2.1 s -> 0.1 s on Facu's 120k rows, every history call
+  gains). New theme components `.pairs`, `.stack`, `.scatter` (DESIGN.md). Checked: 661 tests pass
+  on 3.12 and 3.10; a real run on a copy of the cache with Facu's history imported and audio
+  features fetched into the copy (2,643 of 2,923, 156 s): CPU time on a quiet run, main vs this
+  branch, `show_overview` 2.8 -> 3.7 s and `show_playlist` (Alt7, 439 tracks) 1.0 -> 2.4 s;
+  structured content 15.9 -> 19.0 KB and 21.0 -> 23.6 KB; screenshots at 1280 and 400 px with and
+  without the data; the real cache untouched (last modified 2026-11-16). Open: `show_playlist`
+  now builds the whole collection's frame (for the collection column and similar playlists), and
+  `parse_release_year` (one `pd.to_datetime` per date) is most of that cost; the real cache has
+  no audio features or history yet (run `fetch_audio_features` / `import_listening_history` from
+  Claude after the restart).
 
 ### Listening history (2026-12-19)
 

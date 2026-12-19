@@ -16,12 +16,13 @@ import sqlite3
 import pandas as pd
 
 from tailorlist_mcp import store, years
-from tailorlist_mcp.analysis import comparison
+from tailorlist_mcp.analysis import audio_dna, comparison
 from tailorlist_mcp.analysis import duplicates as dup
 from tailorlist_mcp.analysis import overview as ov
 from tailorlist_mcp.analysis import playlist_detail as pd_core
 from tailorlist_mcp.analysis.formatting import fmt_duration
 from tailorlist_mcp.analysis.tracks import add_artist_display, parse_release_year
+from tailorlist_mcp.config import AUDIO_FEATURES, NORMALIZED_FEATURES
 
 TOP_N = 20
 
@@ -142,6 +143,99 @@ def _track_card(row: pd.Series | None) -> dict | None:
             "year": int(row["release_year"]), "url": row.get("url")}
 
 
+# ---------------------------------------------------------------- sound and listening blocks
+
+MOOD_NOTES = {"Happy": "bright and lively", "Turbulent": "intense, tense or angry",
+              "Peaceful": "calm and warm", "Dark": "quiet and sad"}
+MOOD_POINTS_MAX = 2000
+SIMILAR_N = 5
+
+
+def _with_audio(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Unique tracks (by track_id) that have audio features, and how many unique tracks there are."""
+    unique = df.drop_duplicates("track_id")
+    cols = [c for c in AUDIO_FEATURES if c in unique.columns]
+    have = unique[cols].notna().any(axis=1) if cols else pd.Series(False, index=unique.index)
+    return unique[have], len(unique)
+
+
+def _moods(wa: pd.DataFrame) -> list[dict]:
+    return [{"name": q.name, "tracks": q.count, "percent": round(q.pct, 1), "note": MOOD_NOTES[q.name]}
+            for q in audio_dna.mood_summary(wa.dropna(subset=["valence", "energy"]))]
+
+
+def collection_audio(df: pd.DataFrame) -> dict | None:
+    """The collection's sound, over the same tracks and with the same numbers as audio_profile: every loaded
+    entry, one row per track_id, means over the tracks with features. None when no track has features."""
+    wa, total = _with_audio(df)
+    if wa.empty:
+        return None
+    m = wa[[*NORMALIZED_FEATURES, "tempo", "loudness"]].mean()
+    return {
+        "with_audio": len(wa), "total": total,
+        "means": [{"feature": audio_dna.FEATURE_LABELS[f], "key": f, "value": _num(m[f], 2)} for f in NORMALIZED_FEATURES],
+        "tempo": _num(m["tempo"], 1), "loudness": _num(m["loudness"], 1),
+        "moods": _moods(wa),
+        "description": audio_dna.verbose_description(m["energy"], m["valence"], m["danceability"],
+                                                     m["acousticness"], m["tempo"]),
+    }
+
+
+_EXTREMES = [("most_energetic", "energy", True), ("calmest", "energy", False),
+             ("happiest", "valence", True), ("darkest", "valence", False),
+             ("fastest", "tempo", True), ("slowest", "tempo", False)]
+
+
+def _extreme_value(v: float, feature: str) -> str:
+    return f"{v:.0f} BPM" if feature == "tempo" else f"{audio_dna.FEATURE_LABELS[feature].lower()} {v:.2f}"
+
+
+def playlist_audio(df_all: pd.DataFrame, name: str, collection: dict | None) -> dict | None:
+    """One playlist's sound against the collection, its extremes, mood map and the playlists that sound like it.
+    df_all: every loaded entry. None when the playlist has no track with features."""
+    wa, total = _with_audio(df_all[df_all["playlist_name"] == name])
+    if wa.empty or collection is None:
+        return None
+    coll = {m["key"]: m["value"] for m in collection["means"]}
+    extremes = {}
+    for key, feature, high in _EXTREMES:
+        col = wa[feature].dropna()
+        if col.empty:
+            extremes[key] = None
+            continue
+        row = wa.loc[col.idxmax() if high else col.idxmin()]
+        extremes[key] = _hl_card(row, _extreme_value(row[feature], feature))
+    points = wa.dropna(subset=["valence", "energy"])
+    similar = []
+    af = pd_core.playlist_audio_averages(df_all[df_all["playlist_name"] != store.LIKED_NAME])
+    feats = pd_core.similarity_features(af) if not af.empty else []
+    if feats:
+        af = af.dropna(subset=feats)
+        if name in set(af["playlist_name"]) and len(af) >= 2:
+            sim = pd_core.with_similarity_pct(pd_core.similar_playlists(af, name, SIMILAR_N))
+            similar = [{"name": r["playlist_name"], "percent": int(round(r["similarity_pct"]))} for _, r in sim.iterrows()]
+    return {
+        "with_audio": len(wa), "total": total,
+        "profile": [{"feature": audio_dna.FEATURE_LABELS[f], "key": f, "playlist": _num(wa[f].mean(), 2),
+                     "collection": coll[f]} for f in NORMALIZED_FEATURES],
+        "tempo": {"playlist": _num(wa["tempo"].mean(), 1), "collection": collection["tempo"]},
+        "extremes": extremes,
+        "moods": _moods(wa),
+        "mood_points": [{"x": round(float(r.valence), 3), "y": round(float(r.energy), 3), "name": r.track_name,
+                         "artist": r.artist_display} for r in points.head(MOOD_POINTS_MAX).itertuples()],
+        "mood_points_total": len(points),
+        "similar": similar,
+    }
+
+
+def _match_if_history(conn: sqlite3.Connection):
+    """listening.Match when a history is imported (computed once per dashboard: it is the slow part), else None."""
+    if not store.has_history(conn):
+        return None
+    from tailorlist_mcp import listening    # not at the top: listening -> queries -> dashboard
+    return listening.match(conn)
+
+
 # ---------------------------------------------------------------- the dashboard
 
 def overview_data(conn: sqlite3.Connection, current_year: int | None = None) -> dict:
@@ -183,7 +277,15 @@ def overview_data(conn: sqlite3.Connection, current_year: int | None = None) -> 
         binned = (pop // size * size).astype(int).value_counts().sort_index()
         pop_bins = [{"from": int(k), "to": int(k) + size, "tracks": int(v)} for k, v in binned.items()]
 
+    m = _match_if_history(conn)
+    history = None
+    if m is not None:
+        from tailorlist_mcp import listening
+        history = listening.overview_block(conn, m)
+
     return {
+        "audio": collection_audio(df),
+        "history": history,
         "kpis": {
             "unique_tracks": kpis.total_tracks,
             "artists": kpis.total_artists,
@@ -253,6 +355,19 @@ def _musicbrainz_info(conn: sqlite3.Connection) -> dict:
     return {"without_spotify_genres": c["total"], "filled": c["found"], "pending": c["pending"]}
 
 
+def _sound_line(a: dict | None) -> str:
+    if not a:
+        return ("No audio features yet: fetch_audio_features gets energy, mood and tempo from ReccoBeats in the "
+                "background (a few minutes); the dashboards then show the sound of the collection.")
+    means = {m["key"]: m["value"] for m in a["means"]}
+    parts = [f"{k} {means[k]:.2f}" for k in ("energy", "valence") if means.get(k) is not None]
+    if a["tempo"] is not None:
+        parts.append(f"{a['tempo']:.0f} BPM")
+    moods = ", ".join(f"{q['name']} {q['percent']:.0f}%" for q in a["moods"])
+    return (f"Sound: {', '.join(parts)}; moods: {moods} ({a['with_audio']:,} of {a['total']:,} tracks have audio "
+            f"features). {a['description']}")
+
+
 def model_summary(data: dict) -> str:
     """Short text for Claude (the dashboard carries the full data)."""
     if data.get("empty"):
@@ -285,6 +400,14 @@ def model_summary(data: dict) -> str:
         lines.append(f"{yrs['pending']} songs haven't been dated by their original release: fill_years can look them up in "
                      "MusicBrainz in the background (about 1.6 s per song); until then compilations count with their album's year.")
     lines.append("Decades: " + ", ".join(f"{d['decade']}s {d['tracks']}" for d in data["decades"]) + ".")
+    lines.append(_sound_line(data.get("audio")))
+    h = data.get("history")
+    if h:
+        top = h["top_tracks"][0] if h["top_tracks"] else None
+        lines.append(f"Listening history: {h['plays']:,} plays, {h['hours']:,} hours since {h['span'][0][:4]}"
+                     + (f"; most played: {top['name']} by {top['artist']} ({top['plays']:,})" if top else "")
+                     + (f"; {h['saved_share']:.0f}% of plays were of saved songs" if h["saved_share"] is not None else "")
+                     + ". listening_history has the views behind it.")
     d = data["duplicates"]
     lines.append(
         f"Duplicates: {d['tracks_in_several_playlists']} tracks are in more than one playlist; "
@@ -373,13 +496,15 @@ def _hl_card(row: pd.Series | None, value: str) -> dict | None:
 
 def playlist_data(conn: sqlite3.Connection, ref: str, track_limit: int | None = None,
                   decade_limit: int = DECADE_TRACKS_SHOWN) -> dict:
-    """Everything the Playlist Detail page showed for one playlist (without its audio sections),
-    computed with the ported analysis/playlist_detail.py. track_limit caps the "all tracks" table and
-    decade_limit the rows listed per decade (smaller for the tool result, full for the web page)."""
+    """Everything the Playlist Detail page showed for one playlist, computed with the ported
+    analysis/playlist_detail.py, plus its sound against the collection and, with an imported listening
+    history, how much it is played. track_limit caps the "all tracks" table and decade_limit the rows
+    listed per decade; playlist_result trims a full computation for the tool result instead."""
     pl = find_playlist(conn, ref)
     followers_row = conn.execute("SELECT followers FROM playlists WHERE id = ?", (pl["id"],)).fetchone()
     followers = followers_row["followers"] if followers_row else None
-    recs = [r for r in records(conn) if r["playlist_name"] == pl["name"]]
+    all_recs = records(conn)
+    recs = [r for r in all_recs if r["playlist_name"] == pl["name"]]
     if not recs:
         return {"empty": True, "name": pl["name"], "url": pl["url"]}
     df = tracks_frame(recs)
@@ -448,8 +573,16 @@ def playlist_data(conn: sqlite3.Connection, ref: str, track_limit: int | None = 
     if track_limit is not None:
         tracks = tracks[:track_limit]
 
+    df_all = tracks_frame(all_recs)
+    audio = playlist_audio(df_all, pl["name"], collection_audio(df_all))
+    m = _match_if_history(conn)
+    history = None
+    if m is not None:
+        from tailorlist_mcp import listening
+        history = listening.playlist_block(conn, pl["name"], m)
+
     return {
-        "name": pl["name"], "url": pl["url"],
+        "name": pl["name"], "url": pl["url"], "audio": audio, "history": history,
         "kpis": {
             "tracks": kpis.total_tracks, "artists": kpis.unique_artists, "followers": followers,
             "first_added": kpis.first_added, "last_added": kpis.last_added,
@@ -486,6 +619,18 @@ def playlist_data(conn: sqlite3.Connection, ref: str, track_limit: int | None = 
     }
 
 
+def playlist_result(full: dict) -> dict:
+    """The tool result's copy of a full playlist_data: the track table and the decade listings capped, the mood
+    map's points left out (the web page has them all)."""
+    if full.get("empty"):
+        return full
+    out = {**full, "tracks": full["tracks"][:TRACKS_IN_RESULT],
+           "decade_tracks": {d: {**v, "items": v["items"][:DECADE_TRACKS_IN_RESULT]} for d, v in full["decade_tracks"].items()}}
+    if full.get("audio"):
+        out["audio"] = {k: v for k, v in full["audio"].items() if k != "mood_points"}
+    return out
+
+
 def playlist_summary(data: dict) -> str:
     """Short text for Claude (the dashboard carries the full data)."""
     if data.get("empty"):
@@ -511,6 +656,23 @@ def playlist_summary(data: dict) -> str:
     d = data["duplicates"]
     lines.append(f"Inside this playlist: {d['exact']['count']} Spotify tracks saved more than once; "
                  f"{d['versions']['count']} songs saved as different versions.")
+    a = data.get("audio")
+    if a:
+        known = [p for p in a["profile"] if p["playlist"] is not None and p["collection"] is not None]
+        diffs = sorted(known, key=lambda p: abs(p["playlist"] - p["collection"]), reverse=True)[:2]
+        parts = [f"{p['feature'].lower()} {p['playlist']:.2f} vs {p['collection']:.2f}" for p in diffs]
+        t = a["tempo"]
+        if t["playlist"] is not None and t["collection"] is not None:
+            parts.append(f"{t['playlist']:.0f} vs {t['collection']:.0f} BPM")
+        line = (f"Sound against the collection ({a['with_audio']} of {a['total']} tracks have audio features): "
+                + ", ".join(parts) + ".")
+        if a["similar"]:
+            line += f" Sounds most like {a['similar'][0]['name']} ({a['similar'][0]['percent']}%)."
+        lines.append(line)
+    h = data.get("history")
+    if h:
+        lines.append(f"Listening history: its songs were played {h['plays']:,} times ({h['per_song']} per song); "
+                     f"{h['never_pct']:.0f}% never played" + (f"; last played {h['last_played']}" if h["last_played"] else "") + ".")
     lines.append("Don't repeat these numbers as a long text. Add a short comment and suggest next steps "
                  "(find_tracks, collection_stats, find_duplicates, compare_playlists).")
     return "\n".join(lines)

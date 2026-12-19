@@ -99,6 +99,31 @@ code { background:var(--bg); border:1px solid var(--line); border-radius:6px; pa
 .cols .col.pick:hover .bar, .cols .col.on .bar { background:var(--accent-hover); }
 .meter { height:5px; margin:8px 0 5px; }
 .meter > div { background:var(--series-1); height:100%; border-radius:4px; }
+/* paired bars: a playlist (accent) against the collection (thin muted marker on the same track) */
+.pairs .row { display:grid; grid-template-columns:minmax(90px, 32%) 1fr 92px; gap:10px; align-items:center; margin:7px 0; font-size:.82rem; }
+.pairs .track { position:relative; background:var(--line); border-radius:4px; height:10px; }
+.pairs .fill { background:var(--series-1); border-radius:4px; height:10px; }
+.pairs .mark { position:absolute; top:-3px; width:3px; height:16px; margin-left:-1px; background:var(--muted); border-radius:2px; }
+.pairs .num { text-align:right; color:var(--muted); white-space:nowrap; }
+.pairs .num b { color:var(--text); }
+.legend { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); font-size:.75rem; margin:8px 0 0; }
+.sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+.sw.line { width:3px; height:12px; border-radius:2px; background:var(--muted); }
+/* stacked share bar (mood quadrants): segments take --series-1..n in order */
+.stack { display:flex; height:16px; border-radius:4px; overflow:hidden; background:var(--line); gap:2px; }
+.stack > div { min-width:2px; }
+.s1 { background:var(--series-1); } .s2 { background:var(--series-2); } .s3 { background:var(--series-3); }
+.s4 { background:var(--series-4); } .s5 { background:var(--series-5); } .s6 { background:var(--series-6); }
+.shares { margin-top:10px; }
+.shares .row { display:grid; grid-template-columns:auto 1fr auto; gap:8px; align-items:baseline; font-size:.82rem; margin:6px 0; }
+.shares .row .sub { margin:0; }
+/* scatter (mood map): circles in the accent, quadrant names in --dim */
+.scatter { width:100%; max-width:440px; aspect-ratio:1; display:block; }
+.scatter .frame { fill:none; stroke:var(--line); }
+.scatter .cross { stroke:var(--line); stroke-dasharray:3 4; }
+.scatter .dot { fill:var(--series-1); fill-opacity:.6; }
+.scatter .q { fill:var(--dim); font-size:12px; font-family:var(--font); }
+.scatter .ax { fill:var(--muted); font-size:11px; font-family:var(--font); }
 .rank { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:8px; }
 .rank .top { display:flex; justify-content:space-between; gap:10px; font-weight:700; }
 .rank .top .v { font-weight:800; }

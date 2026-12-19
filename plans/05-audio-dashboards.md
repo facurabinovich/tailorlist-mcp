@@ -108,6 +108,116 @@ Both suites. On the copy of Facu's cache: write the two pages (`browser.write_pa
 tools with `TAILORLIST_OPEN_BROWSER=0`), screenshot them, and show Facu the four images. Check
 the tool result's size did not jump (the structured content must stay small: no `mood_points`).
 
+## Checked against the code on 2026-12-19
+
+What was built since this plan was written, and what it changes here:
+
+- `audio.py` (plan 03) already computes the collection means, moods and sentence for
+  `audio_profile`. Reuse its choices: every number over the tracks that have features
+  (`queries.has_audio_mask`), moods over rows with valence and energy, the profile features
+  `NORMALIZED_FEATURES` + tempo + loudness. The overview section and `audio_profile` must give the
+  same numbers for the same cache (a test compares them).
+- `playlist_data` reads only the chosen playlist's records. The collection column of the profile
+  and "similar playlists" need every playlist: build `af_avg` from `records(conn)` once (without
+  Liked Songs, like the overview), not per playlist.
+- `pages/1_Overview.py` in the original still has no audio tile (grep 2026-12-19): the overview
+  section follows `pages/5_Audio_DNA.py` only.
+- Plan 11 left "a dashboard section for the listening history" to this plan's owner. Facu said
+  yes on 2026-12-19: it is part of this plan (next section).
+
+## Fixes from the review (2026-12-19)
+
+An independent review against the code found these; they override the design above where they
+disagree.
+
+1. **One "collection".** The overview, the playlist page's collection column and `audio_profile`
+   all use the same set: every loaded entry (Liked Songs included, as the overview and
+   `audio_profile` already do), one row per `track_id`, means over the rows with features
+   (`audio_dna.feature_means` style, `NORMALIZED_FEATURES` + tempo + loudness). `compare_audio`
+   (an equal weight per playlist) is not used for the collection column. `af_avg`
+   (`playlist_audio_averages`) is used only for "similar playlists", built from every playlist
+   but Liked Songs, with the rows that lack a similarity feature dropped.
+2. **One computation per call.** `show_playlist` used to call `playlist_data` twice (full and
+   capped). It now calls it once, full, and `dashboard.playlist_result(full)` derives the tool
+   result: tracks capped at `TRACKS_IN_RESULT`, decade listings at `DECADE_TRACKS_IN_RESULT`,
+   `mood_points` replaced by their count. Same output as before for the old keys (a test).
+3. **Liked Songs, or a playlist without features.** No "similar" section (it is not in `af_avg`
+   or has no vector). Its collection column is the same as for any playlist.
+4. **Imports.** `dashboard` imports `listening` inside the functions (top level would be
+   circular: queries -> dashboard, listening -> queries). Gate on `store.has_history(conn)`.
+5. **Shared numbers, not shared text.** `listening.py` gets `summary_figures(conn, played,
+   stats)` and `playlist_ranking(conn, stats)`, used by both the text views (`_summary`,
+   `_playlists_ranked`) and the dashboards. "Playlists you actually play" is the same ranking as
+   `listening_history(view="playlists_ranked")` (Liked Songs included there, so here too). The
+   overview's yearly chart shows **plays** per year (the same rule and numbers as the by_year
+   view's Plays column), not hours, so it never disagrees with the hours tile (which, as in the
+   summary, counts every second listened).
+6. **Mood points** come from the playlist's unique tracks (`drop_duplicates("track_id")`) with
+   valence and energy present, built directly (not `mood_map_points`, whose `dropna` also drops
+   tracks without popularity).
+
+## Listening history sections (added 2026-12-19)
+
+Only when a history is imported (`listening.require` does not raise); otherwise the sections are
+omitted, with no notice (importing is a deliberate step the menu already offers). Built on
+`listening.py`: call `listening.match(conn)` **once** per dashboard and pass the `Match` to
+`play_stats` / `played_frame` (matching is the ~1.5 s cost plan 11 measured; never twice). Period:
+the whole history. Numbers equal `listening_history(view="summary")`'s for the same cache (a test
+compares them).
+
+Overview, new key `"history"` (or `None`), section "What you actually play", after "The sound of
+it" (yearly chart in plays, see fix 5):
+
+```json
+{"span": ["2014-03-02", "2026-11-30"], "plays": 48210, "hours": 2650, "songs": 9120, "artists": 2400,
+ "saved_share": 41.0,
+ "top_tracks": [{"name", "artist", "plays", "saved_in"}, ...5],
+ "top_artists": [{"name", "plays"}, ...5],
+ "by_year": [{"year": 2015, "plays": 4100}, ...],
+ "playlists": [{"name", "songs", "plays", "per_song", "never_pct"}, ...up to 8]}
+```
+
+Layout: KPI tiles (plays, hours, songs, artists, span); two `.rank` lists (top songs, top
+artists); plays per year as a vertical bar chart like the decade chart; "Playlists you actually
+play" as a `.rank` list by plays per song (the `.meter`), the never-played share in its footer.
+
+Playlist page, new key `"history"` (or `None`), section "How much you play it", after the audio
+sections: tiles (plays of its songs, plays per song, never-played share, last played) and the 5
+most played songs of this playlist as `.hl`-style cards or a `.rank` list. Tool result and web
+page carry the same block (it is small).
+
+`model_summary` and `playlist_summary` each gain one line ("Listening history: 48,210 plays,
+2,650 hours since 2014; most played: ...; you play 41% saved songs." / "You've played its songs
+1,230 times (2.8 per song); 38% never played.").
+
+Tests (in `tests/test_dashboard.py`, history fixtures as in `tests/test_listening.py`): no
+history (keys `None`, sections omitted), a history (numbers equal the `listening_history`
+summary), `match` called once per dashboard (count calls with a wrapper around the real
+function, not a fake module), a playlist with no played songs.
+
+## Definition of done
+
+1. `~/.venvs/tailorlist-mcp/bin/python -m pytest -q -p no:cacheprovider` and
+   `~/.venvs/tailorlist-mcp-py310/bin/python -m pytest -q -p no:cacheprovider` both pass, with new
+   tests in `tests/test_dashboard.py` for: features present, none (overview notice, playlist
+   sections omitted), partial coverage (caption counts), one playlist with features (no "similar"),
+   the overview numbers equal to `audio_profile`'s, and no `mood_points` in the tool result; plus
+   the history tests listed above.
+   `tests/test_theme.py` passes (no raw colours).
+2. Real run on a copy of the cache (`mkdir -p /tmp/tl && cp ~/.tailorlist-mcp/cache.db /tmp/tl/`,
+   `TAILORLIST_HOME=/tmp/tl TAILORLIST_OPEN_BROWSER=0`): `show_overview` and `show_playlist` on
+   one large playlist through the server functions, with Facu's imported history in the copy
+   (import it there if the copy has none); report the time and the size of the structured
+   content before and after (it may grow by the small `audio` and `history` blocks only).
+3. Screenshots with `.claude/design-review/shoot.sh` of both pages at desktop width and ~400 px,
+   with features and history (Facu's copy) and without either (a temp cache), looked at and shown
+   to Facu.
+4. The real cache's row counts unchanged; `git status` shows only this item's files.
+5. Docs: TOOLS.md (`show_overview`, `show_playlist`), the two docstrings in `server.py`,
+   DESIGN.md (paired bars, scatter), TODO.md (Phase 4 item to Done with what was checked).
+   No `PLAN.md` decision changes; no new tool, so no menu, glossary or INSTRUCTIONS change and no
+   server restart needed beyond reloading the code.
+
 ## Out of scope
 
 The Audio DNA page as its own dashboard (TOOLS.md: data tools instead; `audio_profile` from 03).

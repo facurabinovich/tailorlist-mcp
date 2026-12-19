@@ -34,7 +34,10 @@ Brand header (`.brand`, `.wordmark` + `.dot`, `.tagline`, `.brand-title`), foote
 highlight cards (`.hl`), `.stats`, bar list (`.bars`), column chart (`.cols`), `.rank` + `.meter`, area line
 (`.timeline`, `.tl-area`, `.tl-line`), `.chips` (`.heat` for the green ramp), `.badge` (`.ok`, `.warn`),
 tables (`.scroll`, `td.n`), `.btn` / `button`, form inputs, `code`, `.notice` (`.danger`), `.error`,
-`.step`, `details`. Page files keep only layout that is truly theirs, written with the tokens.
+`.step`, `details`, paired bars (`.pairs`: a playlist's fill against a `.mark` for the collection, with a
+`.legend` of `.sw` swatches), a stacked share bar (`.stack`, segments `.s1`-`.s6` in series order, with
+`.shares` rows below) and a scatter (`svg.scatter`: `.dot` in the accent at 0.6 opacity, dashed `.cross`,
+corner labels `.q` in `--dim`). Page files keep only layout that is truly theirs, written with the tokens.
 
 ## Page skeleton
 
@@ -80,4 +83,5 @@ oldest and newest track, highlight values), not for ordinary labels.
 - Brand header and footer present; `<title>` "Tailorlist · <Page>"; `lang="en"`; favicon.
 - Shared classes reused, not re-declared in the page.
 - Loads nothing from the network: the font is embedded (`ui/fonts/`, SIL Open Font License); no CDN links, scripts or images from other hosts.
-- Screenshot reviewed at desktop width and about 400px.
+- Screenshot reviewed at desktop width and about 400px. Headless Edge never lays out narrower than 504px:
+  for the 400px shot add `<style>body{width:400px}</style>` to a copy of the page (no page uses `@media`).

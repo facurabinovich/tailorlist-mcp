@@ -121,6 +121,21 @@
       `<tr>${cols.map((c) => `<td>${esc(it[c[1]])}</td>`).join("")}</tr>`).join("")}</table>`;
   }
 
+
+  // ---------------------------------------------------------------- sound helpers
+  const n2 = (v) => (v == null ? "—" : v.toFixed(2));
+  function scale(items) {   // 0-1 features in their own order, value at the end
+    return `<div class="bars">${items.map((m) => `
+      <div class="row"><div class="name">${esc(m.feature)}</div>
+      <div class="track"><div class="fill" style="width:${((m.value || 0) * 100).toFixed(1)}%"></div></div>
+      <div class="num">${n2(m.value)}</div></div>`).join("")}</div>`;
+  }
+  function moodShares(moods) {
+    return `<div class="stack">${moods.map((q, i) => q.tracks ? `<div class="s${i + 1}" style="flex:${q.tracks}" title="${esc(q.name)}: ${q.percent}%"></div>` : "").join("")}</div>
+      <div class="shares">${moods.map((q, i) => `<div class="row"><span><span class="sw s${i + 1}"></span><b>${esc(q.name)}</b></span>
+        <span class="sub">${esc(q.note)}</span><span class="sub">${q.percent.toFixed(0)}% · ${fmt(q.tracks)}</span></div>`).join("")}</div>`;
+  }
+
   // ---------------------------------------------------------------- render
   function render(data) {
     const app = document.getElementById("app");
@@ -199,6 +214,47 @@
         ${data.untagged.tracks ? `${fmt(data.untagged.tracks)} tracks (${data.untagged.percent}%) have no genre.` : ""}
         ${data.musicbrainz && data.musicbrainz.filled ? `${fmt(data.musicbrainz.filled)} artists got their genres from MusicBrainz (Spotify had none).` : ""}</p>`;
       html += genreChips(data.genres);
+    }
+
+    const au = data.audio;
+    if (au) {
+      html += `<h2>The sound of it</h2><p class="hint">Audio features from ReccoBeats, averaged over the ${fmt(au.with_audio)} of ${fmt(au.total)} tracks that have them.</p>
+        <div class="grid two">
+          <div class="card"><div class="label">Average profile (0 to 1)</div>${scale(au.means)}
+            <div class="stats" style="margin-top:12px">
+              <div><div class="label">Tempo</div><div class="v">${au.tempo == null ? "—" : au.tempo.toFixed(0)} BPM</div></div>
+              <div><div class="label">Loudness</div><div class="v">${au.loudness == null ? "—" : au.loudness.toFixed(1)} dB</div></div>
+            </div><div class="note">${esc(au.description)}</div></div>
+          <div class="card"><div class="label">Mood</div><div style="margin-top:10px">${moodShares(au.moods)}</div>
+            <div class="note">Valence (how happy a song sounds) against energy, split at 0.5.</div></div>
+        </div>`;
+    } else {
+      html += `<h2>The sound of it</h2><div class="notice">No audio features yet. Ask Claude to fetch them (fetch_audio_features).</div>`;
+    }
+
+    const hi = data.history;
+    if (hi) {
+      html += `<h2>What you actually play</h2><p class="hint">From your Spotify listening history, ${esc(hi.span[0])} to ${esc(hi.span[1])}. A play is 30 seconds or more.</p>
+        <div class="grid kpis">
+          ${kpi("▶️", "Plays", fmt(hi.plays), `${fmt(hi.starts)} started`)}
+          ${kpi("🎧", "Hours", fmt(hi.hours), "every second listened")}
+          ${kpi("🎵", "Songs", fmt(hi.songs), `${fmt(hi.artists)} artists`)}
+          ${hi.saved_share != null ? kpi("💾", "Saved songs", hi.saved_share.toFixed(0) + "%", "of the plays were of songs in your playlists") : ""}
+        </div>`;
+      const tt = hi.top_tracks.map((t) => ({ ...t, _bar: t.plays }));
+      const ta = hi.top_artists.map((a) => ({ ...a, _bar: a.plays }));
+      html += `<div class="grid two" style="margin-top:6px">
+        <div><h2>Most played songs</h2>${ranking(tt, (t) => esc(t.name), (t) => esc(t.artist), (t) => fmt(t.plays) + " plays", (t) => "saved in: " + esc(t.saved_in), Math.max(1, ...tt.map((t) => t.plays)))}</div>
+        <div><h2>Most played artists</h2>${ranking(ta, (a) => esc(a.name), null, (a) => fmt(a.plays) + " plays", () => "", Math.max(1, ...ta.map((a) => a.plays)))}</div>
+      </div>`;
+      if (hi.by_year.length) {
+        html += `<h2>Plays per year</h2><p class="hint">Plays of 30 seconds or more, by calendar year.</p>${columns(hi.by_year, (y) => y.year, (y) => y.plays)}`;
+      }
+      if (hi.playlists.length) {
+        const pl = hi.playlists.map((p) => ({ ...p, _bar: p.per_song }));
+        html += `<h2>Playlists you actually play</h2><p class="hint">Plays of their songs, per song. A song in two playlists counts for both.</p>
+          ${ranking(pl, (p) => esc(p.name), null, (p) => p.per_song + " per song", (p) => `${fmt(p.plays)} plays · ${fmt(p.songs)} songs · ${p.never_pct.toFixed(0)}% never played`, Math.max(1, ...pl.map((p) => p.per_song)))}`;
+      }
     }
 
     if (data.timeline.length) {

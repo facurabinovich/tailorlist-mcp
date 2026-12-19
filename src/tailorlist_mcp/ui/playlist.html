@@ -125,6 +125,44 @@
       `<tr>${cols.map((c) => `<td>${esc(it[c[1]])}</td>`).join("")}</tr>`).join("")}</table>`;
   }
 
+
+  // ---------------------------------------------------------------- sound helpers
+  const n2 = (v) => (v == null ? "—" : v.toFixed(2));
+  function scale(items) {   // 0-1 features in their own order, value at the end
+    return `<div class="bars">${items.map((m) => `
+      <div class="row"><div class="name">${esc(m.feature)}</div>
+      <div class="track"><div class="fill" style="width:${((m.value || 0) * 100).toFixed(1)}%"></div></div>
+      <div class="num">${n2(m.value)}</div></div>`).join("")}</div>`;
+  }
+  function moodShares(moods) {
+    return `<div class="stack">${moods.map((q, i) => q.tracks ? `<div class="s${i + 1}" style="flex:${q.tracks}" title="${esc(q.name)}: ${q.percent}%"></div>` : "").join("")}</div>
+      <div class="shares">${moods.map((q, i) => `<div class="row"><span><span class="sw s${i + 1}"></span><b>${esc(q.name)}</b></span>
+        <span class="sub">${esc(q.note)}</span><span class="sub">${q.percent.toFixed(0)}% · ${fmt(q.tracks)}</span></div>`).join("")}</div>`;
+  }
+
+  function pairs(profile) {   // playlist (fill) against the collection (marker), 0-1
+    return `<div class="pairs">${profile.map((p) => `
+      <div class="row"><div class="name">${esc(p.feature)}</div>
+      <div class="track"><div class="fill" style="width:${((p.playlist || 0) * 100).toFixed(1)}%"></div>
+        <div class="mark" style="left:${((p.collection || 0) * 100).toFixed(1)}%"></div></div>
+      <div class="num"><b>${n2(p.playlist)}</b> / ${n2(p.collection)}</div></div>`).join("")}</div>
+      <div class="legend"><span><span class="sw s1"></span>this playlist</span><span><span class="sw line"></span>your collection</span></div>`;
+  }
+
+  function moodMap(points) {
+    const W = 300, P = 22, S = W - 2 * P;
+    const x = (v) => P + v * S, y = (e) => W - P - e * S;
+    return `<svg class="scatter" viewBox="0 0 ${W} ${W}" role="img" aria-label="Mood map: valence against energy">
+      <rect class="frame" x="${P}" y="${P}" width="${S}" height="${S}"/>
+      <line class="cross" x1="${x(0.5)}" y1="${P}" x2="${x(0.5)}" y2="${W - P}"/><line class="cross" x1="${P}" y1="${y(0.5)}" x2="${W - P}" y2="${y(0.5)}"/>
+      <text class="q" x="${P + 6}" y="${P + 16}">Turbulent</text><text class="q" x="${W - P - 6}" y="${P + 16}" text-anchor="end">Happy</text>
+      <text class="q" x="${P + 6}" y="${W - P - 8}">Dark</text><text class="q" x="${W - P - 6}" y="${W - P - 8}" text-anchor="end">Peaceful</text>
+      ${points.map((p) => `<circle class="dot" cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="3.5"><title>${esc(p.name)} · ${esc(p.artist)} (valence ${p.x.toFixed(2)}, energy ${p.y.toFixed(2)})</title></circle>`).join("")}
+      <text class="ax" x="${W / 2}" y="${W - 5}" text-anchor="middle">valence (happier →)</text>
+      <text class="ax" x="11" y="${W / 2}" text-anchor="middle" transform="rotate(-90 11 ${W / 2})">energy →</text>
+    </svg>`;
+  }
+
   // ---------------------------------------------------------------- render
   let current = null;
 
@@ -233,6 +271,47 @@
 
     if (data.genres.length) {
       html += `<h2>Top genres</h2><p class="hint">Exact Spotify (or MusicBrainz) tags of each track's primary artist, counted per entry.</p>${genreChips(data.genres)}`;
+    }
+
+    const au = data.audio;
+    if (au) {
+      const t = au.tempo;
+      html += `<h2>Sound</h2><p class="hint">Audio features from ReccoBeats, 0 to 1: this playlist against your whole collection. ${fmt(au.with_audio)} of ${fmt(au.total)} tracks have them.</p>
+        <div class="card">${pairs(au.profile)}
+          <div class="stats" style="margin-top:12px"><div><div class="label">Tempo</div>
+            <div class="v">${t.playlist == null ? "—" : t.playlist.toFixed(0)} BPM</div>
+            <div class="sub">collection ${t.collection == null ? "—" : t.collection.toFixed(0)} BPM</div></div></div>
+        </div>`;
+      if (au.mood_points_total >= 5) {
+        html += `<h2>Mood map</h2><p class="hint">Each dot is a song: valence (how happy it sounds) left to right, energy bottom to top.</p>
+          <div class="grid two"><div class="card">${au.mood_points ? moodMap(au.mood_points)
+            : `<div class="sub">The map is on the page saved on your computer.</div>`}</div>
+          <div class="card"><div class="label">Mood</div><div style="margin-top:10px">${moodShares(au.moods)}</div></div></div>`;
+      }
+      const x = au.extremes;
+      html += `<h2>Standouts by sound</h2><div class="grid two">
+        ${hlCard("🔥 Most energetic", x.most_energetic)}${hlCard("🌙 Calmest", x.calmest)}
+        ${hlCard("☀️ Happiest", x.happiest)}${hlCard("🌧️ Darkest", x.darkest)}
+        ${hlCard("🏃 Fastest", x.fastest)}${hlCard("🐢 Slowest", x.slowest)}</div>`;
+      if (au.similar.length) {
+        const sim = au.similar.map((s) => ({ ...s, _bar: s.percent }));
+        html += `<h2>Playlists that sound like this one</h2><p class="hint">Closest average sound (energy, acousticness, valence, danceability, instrumentalness, tempo).</p>
+          ${ranking(sim, (s) => esc(s.name), null, (s) => s.percent + "%", () => "", 100)}`;
+      }
+    }
+
+    const hi = data.history;
+    if (hi) {
+      html += `<h2>How much you play it</h2><p class="hint">From your Spotify listening history: plays of 30 seconds or more of this playlist's songs, wherever you played them.</p>
+        <div class="grid kpis">
+          ${kpi("▶️", "Plays", fmt(hi.plays), `${hi.per_song} per song`)}
+          ${kpi("💤", "Never played", hi.never_pct.toFixed(0) + "%", `of its ${fmt(hi.songs)} songs`)}
+          ${kpi("🕒", "Last played", `<span style="font-size:1.15rem">${esc(hi.last_played || "—")}</span>`)}
+        </div>`;
+      if (hi.top_tracks.length) {
+        const tt = hi.top_tracks.map((t) => ({ ...t, _bar: t.plays }));
+        html += `<h2>Its most played songs</h2>${ranking(tt, (t) => esc(t.name), (t) => esc(t.artist), (t) => fmt(t.plays) + " plays", () => "", Math.max(1, ...tt.map((t) => t.plays)))}`;
+      }
     }
 
     html += `<h2>Playlist growth</h2><p class="hint">When tracks were added: built all at once, or grown over time.</p>`;
